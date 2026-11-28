@@ -9,9 +9,50 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
+
+var (
+	reStudentAlreadyReg = regexp.MustCompile(`(?i)(?:bạn|sinh viên)\s+đã\s+đăng\s+ký\s+(?:học phần|môn học|môn|lớp)`)
+	reSubjectAlreadyReg = regexp.MustCompile(`(?i)(?:học phần|môn học|lớp học phần|môn|lớp)(?:\s+này)?\s+đã\s+(?:được\s+)?đăng\s+ký\b`)
+	reDoneSubjectReg    = regexp.MustCompile(`(?i)đã\s+đăng\s+ký\s+(?:học phần|môn học|lớp học phần|lớp|môn)(?:\s+này)?\b`)
+	reDuplicateSubject  = regexp.MustCompile(`(?i)trùng\s+(?:mã\s+)?(?:học phần|môn học)\b`)
+	reAlreadyRegistered = regexp.MustCompile(`(?i)\balready\s+registered\b`)
+)
+
+// IsCourseAlreadyRegistered kiểm tra xem thông báo từ Portal có xác nhận môn/lớp đã được đăng ký rồi hay không.
+// Các lỗi tạm thời/nghiệp vụ như "Lớp học phần không cho phép đăng ký", "Lớp đã đầy", "Trùng lịch"... trả về false để tiếp tục spam.
+func IsCourseAlreadyRegistered(message string) bool {
+	msg := strings.ToLower(strings.TrimSpace(message))
+	if msg == "" {
+		return false
+	}
+	excluded := []string{
+		"không cho phép", "chưa cho phép", "không được phép", "không thể",
+		"không hợp lệ", "không tồn tại", "không tìm thấy",
+		"chưa mở", "chưa đến", "ngoài thời gian", "hết thời gian", "hết hạn", "đóng đăng ký", "bị khóa", "đã khóa",
+		"đã đầy", "đủ sĩ số", "đủ số lượng", "hết chỗ", "hết slot", "vượt quá", "quá số tín chỉ", "tối đa", "tối thiểu",
+		"trùng lịch", "trùng tiết", "trùng thời khóa biểu", "trùng tkb", "trùng ca", "trùng giờ", "xung đột",
+		"tiên quyết", "học trước", "song hành", "chưa đăng ký", "hủy đăng ký", "quá tải",
+	}
+	for _, term := range excluded {
+		if strings.Contains(msg, term) {
+			return false
+		}
+	}
+	return strings.Contains(msg, "đã được đăng ký") ||
+		strings.Contains(msg, "đã có trong danh sách đăng ký") ||
+		strings.Contains(msg, "đã tồn tại trong danh sách đăng ký") ||
+		strings.Contains(msg, "đã nằm trong danh sách đăng ký") ||
+		reStudentAlreadyReg.MatchString(msg) ||
+		reSubjectAlreadyReg.MatchString(msg) ||
+		reDoneSubjectReg.MatchString(msg) ||
+		reDuplicateSubject.MatchString(msg) ||
+		reAlreadyRegistered.MatchString(msg)
+}
 
 var AutoRegisterSessions sync.Map // map[string]*models.AutoRegisterSession
 
@@ -68,15 +109,15 @@ func runAutoRegistrationWorker(ctx context.Context, client *http.Client, session
 	if session.Type == "extra" {
 		base = "/dkhpdk/dangKyLopHocPhan"
 	}
-	session.AddLog("🚀 Bắt đầu ĐKHP ngầm. Lỗi mạng/Portal không trừ lượt; tự đăng nhập lại khi hết phiên.", "info")
-	for iteration := 0; iteration < session.Loop && ctx.Err() == nil; iteration++ {
+	session.AddLog("🚀 Bắt đầu ĐKHP ngầm liên tục. Chỉ dừng khi môn học đăng ký thành công hoặc đã được đăng ký (hoặc khi người dùng bấm Dừng).", "info")
+	for iteration := 1; ctx.Err() == nil; iteration++ {
 		session.Mu.Lock()
 		batch := append([]string(nil), session.PendingClassIDs...)
 		session.Mu.Unlock()
 		if len(batch) == 0 {
 			return
 		}
-		session.AddLog(fmt.Sprintf("===== Lượt thử %d/%d (còn %d lớp) =====", iteration+1, session.Loop, len(batch)), "info")
+		session.AddLog(fmt.Sprintf("===== Vòng spam #%d (còn %d lớp đang chờ) =====", iteration, len(batch)), "info")
 		for _, classID := range batch {
 			if ctx.Err() != nil {
 				return
@@ -97,7 +138,8 @@ func runAutoRegistrationWorker(ctx context.Context, client *http.Client, session
 				return
 			}
 			message := getStringField(response.Data, "message", "Portal chưa xác nhận thành công")
-			if !response.Success() {
+			alreadyReg := !response.Success() && IsCourseAlreadyRegistered(message)
+			if !response.Success() && !alreadyReg {
 				session.AddLog(fmt.Sprintf("❌ Lớp %s: %s", classID, message), "error")
 				continue
 			}
@@ -114,27 +156,26 @@ func runAutoRegistrationWorker(ctx context.Context, client *http.Client, session
 			finished := len(session.PendingClassIDs) == 0
 			successful := append([]string(nil), session.SuccessfulClassIDs...)
 			session.Mu.Unlock()
-			session.AddLog(fmt.Sprintf("✅ THÀNH CÔNG lớp %s: %s", classID, message), "success")
+			if alreadyReg {
+				session.AddLog(fmt.Sprintf("✅ Lớp %s: %s (Môn học đã được đăng ký — dừng spam môn này)", classID, message), "success")
+			} else {
+				session.AddLog(fmt.Sprintf("✅ THÀNH CÔNG lớp %s: %s", classID, message), "success")
+			}
 			if removed != "" {
 				session.AddLog(removed, "success")
 			}
 			if finished {
-				session.AddLog("🎉 ĐÃ ĐĂNG KÝ THÀNH CÔNG TẤT CẢ CÁC LỚP!", "success")
+				session.AddLog("🎉 ĐÃ HOÀN TẤT ĐĂNG KÝ TẤT CẢ CÁC MÔN HỌC!", "success")
 				session.Finish("finished", map[string]interface{}{"successfulClassIds": successful})
 				return
 			}
 		}
-		if iteration+1 < session.Loop {
-			minimum := max(session.Delay, 1)
-			maximum := max(session.DelayMax, minimum)
-			delay := time.Duration(minimum+rand.Intn(maximum-minimum+1)) * time.Millisecond
-			if !WaitContext(ctx, delay) {
-				return
-			}
+		minimum := max(session.Delay, 1)
+		maximum := max(session.DelayMax, minimum)
+		delay := time.Duration(minimum+rand.Intn(maximum-minimum+1)) * time.Millisecond
+		if !WaitContext(ctx, delay) {
+			return
 		}
-	}
-	if ctx.Err() == nil {
-		session.AddLog("🛑 Đã hoàn thành tất cả lượt thử nghiệp vụ.", "warning")
 	}
 }
 

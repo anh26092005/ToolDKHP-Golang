@@ -339,3 +339,96 @@ func TestRejectedFreshTokensBackoffInsteadOfLoginStorm(t *testing.T) {
 		t.Fatalf("login loop was not throttled/cancelled: err=%v waits=%d logins=%d", err, waits, logins)
 	}
 }
+
+func TestCourseWorkerKeepsSpammingOnLockedOrFullClassesUntilRegisteredOrAlreadyRegistered(t *testing.T) {
+	counts := map[string]int{}
+	var mu sync.Mutex
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		id := r.URL.Query().Get("idLopHocPhan")
+		mu.Lock()
+		counts[id]++
+		attempt := counts[id]
+		mu.Unlock()
+
+		switch id {
+		case "219010":
+			// Môn 1 đã được đăng ký trước đó -> phải dừng spam môn này và loại luôn lớp dự phòng 219011
+			return reply(200, `{"success":false,"message":"Học phần đã được đăng ký"}`), nil
+		case "219011":
+			t.Errorf("sibling backup class 219011 must not be called after 219010 reported already registered")
+			return reply(200, `{"success":false,"message":"Học phần đã được đăng ký"}`), nil
+		case "219016":
+			// Tình huống lỗi người dùng gặp: "Lớp học phần không cho phép đăng ký" lặp lại nhiều lần với Loop=1
+			if attempt < 25 {
+				msgs := []string{
+					"Lớp học phần không cho phép đăng ký",
+					"Lớp học phần đã đầy",
+					"Chưa đến thời gian đăng ký",
+					"Trùng lịch học với lớp học phần đã đăng ký",
+				}
+				return reply(200, fmt.Sprintf(`{"success":false,"message":%q}`, msgs[(attempt-1)%len(msgs)])), nil
+			}
+			return reply(200, `{"success":true,"message":"Đăng ký lớp học phần thành công"}`), nil
+		default:
+			return reply(400, `{"success":false}`), nil
+		}
+	})}
+
+	session := &models.AutoRegisterSession{
+		Active:          true,
+		Status:          "running",
+		Token:           "valid-token",
+		Loop:            1, // Dù Loop=1 vẫn phải spam liên tục cho tới khi đăng ký được hoặc môn đã được đăng ký
+		Delay:           1,
+		DelayMax:        1,
+		PendingClassIDs: []string{"219010", "219011", "219016"},
+		CourseGroups: []models.CourseGroup{
+			{MaHocPhan: "HP1", TenHocPhan: "Môn 1", ClassIDs: []interface{}{"219010", "219011"}},
+			{MaHocPhan: "HP2", TenHocPhan: "Môn 2", ClassIDs: []interface{}{"219016"}},
+		},
+	}
+
+	runAutoRegistrationWorker(session.RunContext(), client, session)
+
+	if counts["219010"] != 1 {
+		t.Fatalf("expected 1 call for already-registered class 219010, got %d", counts["219010"])
+	}
+	if counts["219016"] != 25 {
+		t.Fatalf("expected worker to keep spamming 219016 for 25 attempts until success, got %d", counts["219016"])
+	}
+	if len(session.PendingClassIDs) != 0 || session.Status != "finished" || session.Active {
+		t.Fatalf("unexpected final session state: pending=%v status=%s active=%v", session.PendingClassIDs, session.Status, session.Active)
+	}
+}
+
+func TestIsCourseAlreadyRegisteredClassifier(t *testing.T) {
+	retryable := []string{
+		"",
+		"Lớp học phần không cho phép đăng ký",
+		"Chưa đến thời gian đăng ký",
+		"Lớp học phần đã đầy",
+		"Trùng lịch học với lớp học phần đã đăng ký",
+		"Bạn chưa đăng ký học phần tiên quyết",
+		"Vượt quá số tín chỉ tối đa",
+	}
+	for _, msg := range retryable {
+		if IsCourseAlreadyRegistered(msg) {
+			t.Errorf("must NOT classify %q as already registered", msg)
+		}
+	}
+
+	terminal := []string{
+		"Học phần đã được đăng ký",
+		"Môn học đã được đăng ký",
+		"Lớp học phần đã được đăng ký",
+		"Bạn đã đăng ký học phần này",
+		"Sinh viên đã đăng ký lớp học phần này",
+		"Học phần đã tồn tại trong danh sách đăng ký",
+		"Trùng học phần đã đăng ký",
+	}
+	for _, msg := range terminal {
+		if !IsCourseAlreadyRegistered(msg) {
+			t.Errorf("must classify %q as already registered", msg)
+		}
+	}
+}
