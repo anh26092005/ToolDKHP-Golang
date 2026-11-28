@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Tool ĐKHP - Đăng ký học phần tự động cho sinh viên ĐH GTVT TP.HCM">
     <title>Tool ĐKHP UTH - Đăng ký học phần tự động</title>
-    <link rel="stylesheet" href="/css/style.css?v=8.0">
+    <link rel="stylesheet" href="/css/style.css?v=8.1">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -145,7 +145,8 @@
                     <button class="tab-btn" data-tab="schedule">📅 Lịch học</button>
                     <button class="tab-btn" data-tab="registered">✅ Môn đã ĐK</button>
                     <button class="tab-btn" data-tab="improvement">🔄 Học phần cải thiện</button>
-                    <button class="tab-btn" data-tab="events">🎉 Sự kiện <span id="events-tab-badge" class="tab-event-badge" hidden>0</span></button>
+                    <button class="tab-btn" data-tab="events">🎉 Sự kiện <span id="events-tab-badge"
+                            class="tab-event-badge" hidden>0</span></button>
                 </nav>
 
                 <!-- Tab Contents -->
@@ -753,7 +754,8 @@
                                         <button type="button" id="event-quick-open-btn" class="btn btn-outline btn-sm"
                                             onclick="handleQuickOpenEvent()">Mở</button>
                                     </div>
-                                    <button type="button" id="event-refresh-notes-btn" class="btn btn-primary btn-sm uth-teal-btn"
+                                    <button type="button" id="event-refresh-notes-btn"
+                                        class="btn btn-primary btn-sm uth-teal-btn"
                                         onclick="loadPortalEvents({ force: true })">
                                         🔄 Tải sự kiện mới
                                     </button>
@@ -763,7 +765,8 @@
                                 Tự động quét thông báo sự kiện mới chờ đăng ký từ Portal UTH...
                             </p>
                             <div id="event-notes-list" class="uth-notes-list">
-                                <div class="uth-note-empty">Nhấn "Tải sự kiện mới" để lấy danh sách sự kiện đang mở từ Portal.</div>
+                                <div class="uth-note-empty">Nhấn "Tải sự kiện mới" để lấy danh sách sự kiện đang mở từ
+                                    Portal.</div>
                             </div>
                         </div>
 
@@ -777,7 +780,10 @@
                             <div id="event-detail-empty" class="uth-detail-empty">
                                 <div class="uth-empty-icon">🎟️</div>
                                 <h3>Chưa có sự kiện nào đang được chọn</h3>
-                                <p>Hệ thống sẽ tự động hiển thị ngay khi Portal có sự kiện mới chờ đăng ký tại mục <strong>Ghi chú, nhắc nhở</strong> ở trên, hoặc bạn có thể nhấn vào link sự kiện tương ứng.</p>
+                                <p>Hệ thống sẽ tự động hiển thị ngay khi Portal có sự kiện mới chờ đăng ký tại mục
+                                    <strong>Ghi chú, nhắc nhở</strong> ở trên, hoặc bạn có thể nhấn vào link sự kiện
+                                    tương ứng.
+                                </p>
                             </div>
 
                             <div id="event-detail-card" class="uth-event-detail-card" hidden>
@@ -788,7 +794,8 @@
                                 <div id="event-status-banner" class="uth-status-banner">
                                     <div class="uth-status-main">
                                         <span id="event-open-pill" class="uth-open-pill">● Đang mở đăng ký</span>
-                                        <span id="event-registered-pill" class="uth-registered-pill" hidden>✅ Bạn đã đăng ký sự kiện này</span>
+                                        <span id="event-registered-pill" class="uth-registered-pill" hidden>✅ Bạn đã
+                                            đăng ký sự kiện này</span>
                                     </div>
                                     <div id="event-countdown-pill" class="uth-countdown-pill" hidden></div>
                                 </div>
@@ -797,8 +804,9 @@
                                 <div class="uth-detail-body">
                                     <div class="uth-detail-top-meta">
                                         <span id="event-id-label" class="uth-event-tag">SỰ KIỆN</span>
-                                        <a id="event-portal-link" class="uth-portal-ext-link" href="https://portal.ut.edu.vn"
-                                            target="_blank" rel="noopener noreferrer">↗ Mở trang sự kiện Portal</a>
+                                        <a id="event-portal-link" class="uth-portal-ext-link"
+                                            href="https://portal.ut.edu.vn" target="_blank" rel="noopener noreferrer">↗
+                                            Mở trang sự kiện Portal</a>
                                     </div>
                                     <h3 id="event-detail-title" class="uth-event-title">Tên sự kiện</h3>
                                     <div id="event-detail-content" class="uth-event-description"></div>
@@ -849,8 +857,8 @@
                                             onclick="handleCancelEvent()">
                                             ❌ Hủy đăng ký sự kiện
                                         </button>
-                                        <button type="button" id="event-reload-detail-btn" class="btn btn-outline btn-sm"
-                                            onclick="reloadSelectedEvent()">
+                                        <button type="button" id="event-reload-detail-btn"
+                                            class="btn btn-outline btn-sm" onclick="reloadSelectedEvent()">
                                             🔄 Làm mới chi tiết
                                         </button>
                                     </div>
@@ -862,8 +870,10 @@
                         <div class="card" id="event-auto-card">
                             <h3>⚡ Tự động săn vé sự kiện & Hẹn giờ mở cổng</h3>
                             <p class="event-browser-note">
-                                Sử dụng trực tiếp <strong>Sự kiện, Ngày tham gia và Đối tượng</strong> đã tự động tải ở trên (không cần nhập ID thủ công).
-                                Hệ thống spam liên tục cho đến khi đăng ký thành công hoặc sự kiện đã được đăng ký, tự động đăng nhập lại khi hết phiên.
+                                Sử dụng trực tiếp <strong>Sự kiện, Ngày tham gia và Đối tượng</strong> đã tự động tải ở
+                                trên (không cần nhập ID thủ công).
+                                Hệ thống spam liên tục cho đến khi đăng ký thành công hoặc sự kiện đã được đăng ký, tự
+                                động đăng nhập lại khi hết phiên.
                             </p>
                             <div class="event-form-grid event-auto-grid">
                                 <div class="form-group">
@@ -873,12 +883,12 @@
                                 </div>
                                 <div class="form-group">
                                     <label for="event-delay-min-input">Delay Min (ms)</label>
-                                    <input type="number" id="event-delay-min-input" value="100" min="1" step="1"
+                                    <input type="number" id="event-delay-min-input" value="250" min="1" step="1"
                                         inputmode="numeric">
                                 </div>
                                 <div class="form-group">
                                     <label for="event-delay-max-input">Delay Max (ms)</label>
-                                    <input type="number" id="event-delay-max-input" value="150" min="1" step="1"
+                                    <input type="number" id="event-delay-max-input" value="650" min="1" step="1"
                                         inputmode="numeric">
                                 </div>
                             </div>
@@ -1565,9 +1575,9 @@
                 </div>
 
                 <div id="toast-container" class="toast-container"></div>
-                <script src="/js/api.js?v=8.0"></script>
-                <script src="/js/app.js?v=8.0"></script>
-                <script src="/js/events.js?v=8.0"></script>
+                <script src="/js/api.js?v=8.1"></script>
+                <script src="/js/app.js?v=8.1"></script>
+                <script src="/js/events.js?v=8.1"></script>
 </body>
 
 </html>

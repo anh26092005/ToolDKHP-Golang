@@ -9,8 +9,8 @@
  */
 
 const EVENT_AUTO_DEFAULTS = Object.freeze({
-    delayMin: '100',
-    delayMax: '150',
+    delayMin: '250',
+    delayMax: '650',
     timer: ''
 });
 
@@ -37,7 +37,7 @@ function el(id) {
 
 function getEventDraftKey() {
     const account = api.studentInfo?.maSinhVien || api.getCredentials()?.username;
-    return account ? `dkhp_event_auto_settings:${encodeURIComponent(account)}` : null;
+    return account ? `dkhp_event_auto_settings_v2:${encodeURIComponent(account)}` : null;
 }
 
 function readEventAutoForm() {

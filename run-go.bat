@@ -19,4 +19,5 @@ if exist "dkhp-tool-golang.exe" (
     cd /d "%~dp0go-backend"
     start "" "http://localhost:%PORT%"
     go run main.go
+    
 )

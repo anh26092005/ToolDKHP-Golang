@@ -346,12 +346,12 @@ test('auto-event spams continuously past 10 failures until registered or already
     h.context.startAutoEvent();
     await flush();
 
-    // Mutate UI selection & delays mid-run: active run must keep original snapshot (dateId=196, 100..150ms)
+    // Mutate UI selection & delays mid-run: active run must keep original snapshot (dateId=196, 250..650ms)
     h.context.selectEventDate(197);
     h.value('event-delay-min-input', 5000);
     h.value('event-delay-max-input', 6000);
 
-    await h.advance(3000);
+    await h.advance(6000);
     await running;
 
     assert.equal(regAttempts, 18);
@@ -376,7 +376,7 @@ test('auto-event spams continuously past 10 failures until registered or already
     assert.match(h2.nodes.get('event-run-status').textContent, /thành công/);
 });
 
-test('100 and 150 ms are actual post-response delays, without overlapping slow requests', async () => {
+test('250 and 650 ms are actual post-response delays, without overlapping slow requests', async () => {
     const first = deferred();
     let randomCalls = 0;
     let postCount = 0;
@@ -391,6 +391,8 @@ test('100 and 150 ms are actual post-response delays, without overlapping slow r
             }
         }
     });
+    assert.equal(h.nodes.get('event-delay-min-input').value, '250');
+    assert.equal(h.nodes.get('event-delay-max-input').value, '650');
     await h.context.selectPortalEvent(121);
     const running = h.context.startAutoEvent();
     await h.advance(1200);
@@ -398,13 +400,13 @@ test('100 and 150 ms are actual post-response delays, without overlapping slow r
     assert.equal(h.clock.timers.size, 0, 'No next timer exists before the request finishes');
     first.resolve({ success: false, message: 'Chưa mở' });
     await flush();
-    assert.equal(h.clock.history.at(-1).ms, 100);
-    await h.advance(99);
+    assert.equal(h.clock.history.at(-1).ms, 250);
+    await h.advance(249);
     assert.equal(h.registerCalls().length, 1);
     await h.advance(1);
     assert.equal(h.registerCalls().length, 2);
-    assert.equal(h.clock.history.at(-1).ms, 150);
-    await h.advance(149);
+    assert.equal(h.clock.history.at(-1).ms, 650);
+    await h.advance(649);
     assert.equal(h.registerCalls().length, 2);
     await h.advance(1);
     await running;
@@ -415,7 +417,7 @@ test('100 and 150 ms are actual post-response delays, without overlapping slow r
 test('delay validation rejects blanks, fractions, nonpositive numbers and reversed ranges', async () => {
     const h = browser();
     await h.context.selectPortalEvent(121);
-    for (const [min, max] of [['', 150], [0, 150], [-1, 150], [100.5, 150], ['1e2', 150], [151, 150], [100, ''], [100, 0]]) {
+    for (const [min, max] of [['', 650], [0, 650], [-1, 650], [250.5, 650], ['1e2', 650], [651, 650], [250, ''], [250, 0]]) {
         h.value('event-delay-min-input', min);
         h.value('event-delay-max-input', max);
         await h.context.startAutoEvent();
@@ -509,7 +511,7 @@ test('event auto recovers through a simulated 30-minute Portal outage, 429 Retry
     const run429 = h429.context.startAutoEvent();
     await flush();
     assert.equal(h429.clock.history.at(-1).ms, 10000);
-    await h429.advance(10150);
+    await h429.advance(10300);
     await run429;
     assert.equal(h429.registerCalls().length, 2);
 
