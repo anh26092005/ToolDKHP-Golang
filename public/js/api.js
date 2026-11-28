@@ -4,8 +4,7 @@
 
 class ApiClient {
     constructor() {
-        // Always use the proxy path. 
-        // On Localhost: server.js handles /api/...
+        // Always use the proxy path.        // On Localhost: server.js handles /api/...
         // On Cloudflare: functions/api/[[path]].js handles /api/...
         this.baseUrl = '/api';
 
@@ -155,7 +154,7 @@ class ApiClient {
             return { success: false, isCancelled: true, message: 'Đã dừng yêu cầu' };
         }
         // Obfuscate and route portal endpoints through /gateway
-        const isPortalEndpoint = endpoint.startsWith('/dkhp') || endpoint.startsWith('/dkhpdk') || endpoint.startsWith('/eventWeb');
+        const isPortalEndpoint = endpoint.startsWith('/dkhp') || endpoint.startsWith('/dkhpdk') || endpoint.startsWith('/eventWeb') || endpoint.startsWith('/notification');
 
         // After a failed refresh, retry login first instead of repeatedly sending a known-expired token.
         if (this._needsRelogin && !isRetry && endpoint !== '/user/login') {
@@ -246,7 +245,7 @@ class ApiClient {
 
             const text = await response.text();
             if (!text) {
-                if (endpoint.startsWith('/eventWeb/')) {
+                if (endpoint.startsWith('/eventWeb/') || endpoint.startsWith('/notification/')) {
                     return { success: false, message: 'Portal chưa xác nhận kết quả (phản hồi trống)' };
                 }
                 if (response.ok) {
@@ -385,7 +384,220 @@ class ApiClient {
         return { success: false };
     }
 
+    // ==================== Portal Message Classifiers ====================
+
+    isCourseAlreadyRegistered(message) {
+        const msg = String(message ?? '').normalize('NFC').toLowerCase().trim();
+        if (!msg) return false;
+        const excluded = [
+            'không cho phép', 'chưa cho phép', 'không được phép', 'không thể',
+            'không hợp lệ', 'không tồn tại', 'không tìm thấy',
+            'chưa mở', 'chưa đến', 'ngoài thời gian', 'hết thời gian', 'hết hạn', 'đóng đăng ký', 'bị khóa', 'đã khóa',
+            'đã đầy', 'đủ sĩ số', 'đủ số lượng', 'hết chỗ', 'hết slot', 'vượt quá', 'quá số tín chỉ', 'tối đa', 'tối thiểu',
+            'trùng lịch', 'trùng tiết', 'trùng thời khóa biểu', 'trùng tkb', 'trùng ca', 'trùng giờ', 'xung đột',
+            'tiên quyết', 'học trước', 'song hành', 'chưa đăng ký', 'hủy đăng ký', 'quá tải'
+        ];
+        if (excluded.some(term => msg.includes(term))) return false;
+        return (
+            msg.includes('đã được đăng ký') ||
+            msg.includes('đã có trong danh sách đăng ký') ||
+            msg.includes('đã tồn tại trong danh sách đăng ký') ||
+            msg.includes('đã nằm trong danh sách đăng ký') ||
+            /(?:bạn|sinh viên)\s+đã\s+đăng\s+ký\s+(?:học phần|môn học|môn|lớp)/i.test(msg) ||
+            /(?:học phần|môn học|lớp học phần|môn|lớp)(?:\s+này)?\s+đã\s+(?:được\s+)?đăng\s+ký\b/i.test(msg) ||
+            /đã\s+đăng\s+ký\s+(?:học phần|môn học|lớp học phần|lớp|môn)(?:\s+này)?\b/i.test(msg) ||
+            /trùng\s+(?:mã\s+)?(?:học phần|môn học)\b/i.test(msg) ||
+            /\balready\s+registered\b/i.test(msg)
+        );
+    }
+
+    isEventAlreadyRegistered(message) {
+        const msg = String(message ?? '').normalize('NFC').toLowerCase().trim();
+        if (!msg) return false;
+        const excluded = [
+            'không cho phép', 'chưa cho phép', 'không được phép', 'không thể',
+            'chưa mở', 'chưa đến', 'ngoài thời gian', 'hết thời gian', 'hết hạn',
+            'đã đầy', 'đủ số lượng', 'hết chỗ', 'hết lượt', 'hết vé', 'chưa đăng ký', 'hủy đăng ký', 'quá tải'
+        ];
+        if (excluded.some(term => msg.includes(term))) return false;
+        return (
+            msg.includes('đã đăng ký sự kiện') ||
+            msg.includes('đã đăng ký tham gia') ||
+            msg.includes('sự kiện đã được đăng ký') ||
+            msg.includes('sự kiện này đã được đăng ký') ||
+            /(?:bạn|sinh viên)\s+đã\s+đăng\s+ký\b/i.test(msg) ||
+            /\balready\s+registered\b/i.test(msg)
+        );
+    }
+
     // ==================== Events ====================
+
+    decodeHtmlEntities(str) {
+        return String(str ?? '')
+            .replace(/&nbsp;/gi, ' ')
+            .replace(/&amp;/gi, '&')
+            .replace(/&lt;/gi, '<')
+            .replace(/&gt;/gi, '>')
+            .replace(/&quot;/gi, '"')
+            .replace(/&#39;|&apos;/gi, "'")
+            .replace(/&#(\d+);/g, (_, dec) => {
+                const code = Number(dec);
+                return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : _;
+            })
+            .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+                const code = parseInt(hex, 16);
+                return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : _;
+            });
+    }
+
+    stripHtmlToText(html, preserveBreaks = false) {
+        let text = String(html ?? '');
+        if (preserveBreaks) {
+            text = text
+                .replace(/<br\s*\/?>/gi, '\n')
+                .replace(/<\/(?:p|div|li|h[1-6]|tr|blockquote|section|article)>/gi, '\n')
+                .replace(/<li\b[^>]*>/gi, '• ');
+        }
+        text = text.replace(/<[^>]*>/g, '');
+        text = this.decodeHtmlEntities(text);
+        if (preserveBreaks) {
+            return text
+                .split('\n')
+                .map(line => line.replace(/[ \t\r]+/g, ' ').trim())
+                .join('\n')
+                .replace(/\n{3,}/g, '\n\n')
+                .trim();
+        }
+        return text.replace(/\s+/g, ' ').trim();
+    }
+
+    extractEventIdFromUrl(rawUrl) {
+        const text = String(rawUrl ?? '').trim();
+        if (!text) return null;
+        if (/^\d+$/.test(text)) {
+            try { return this.parsePositiveInteger(text, 'eventId'); } catch (_) { return null; }
+        }
+        const match = text.match(/(?:^|\/)event\/(\d+)(?:[/?#]|$)/i) || text.match(/[?&]eventId=(\d+)(?:[&#]|$)/i);
+        if (!match) return null;
+        try {
+            return this.parsePositiveInteger(match[1], 'eventId');
+        } catch (_) {
+            return null;
+        }
+    }
+
+    extractEventsFromNotes(rawNotes) {
+        const list = Array.isArray(rawNotes) ? rawNotes : [];
+        const events = [];
+        const notes = [];
+        const seenEventIds = new Set();
+
+        const addEvent = (eventId, tieuDe, title) => {
+            if (!eventId || seenEventIds.has(eventId)) return;
+            seenEventIds.add(eventId);
+            events.push({
+                eventId,
+                tieuDe: tieuDe || 'Đang có sự kiện mới chờ đăng ký',
+                title: title || tieuDe || `Sự kiện #${eventId}`,
+                portalUrl: `https://portal.ut.edu.vn/event/${eventId}`
+            });
+        };
+
+        for (const item of list) {
+            if (!item || typeof item !== 'object') continue;
+            const tieuDe = this.stripHtmlToText(item.tieuDe ?? item.title ?? '') || 'Thông báo';
+            const rawHtml = String(item.noiDung ?? item.content ?? item.message ?? '');
+            const plainText = this.stripHtmlToText(rawHtml);
+            const matchedInNote = [];
+
+            const anchorRegex = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+            let match;
+            while ((match = anchorRegex.exec(rawHtml)) !== null) {
+                const attrs = match[1] || '';
+                const innerHtml = match[2] || '';
+                const hrefMatch = attrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+                const href = this.decodeHtmlEntities(hrefMatch ? (hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? '') : '');
+                const eventId = this.extractEventIdFromUrl(href);
+                if (eventId) {
+                    const linkTitle = this.stripHtmlToText(innerHtml) || plainText || tieuDe;
+                    matchedInNote.push({ eventId, title: linkTitle });
+                    addEvent(eventId, tieuDe, linkTitle);
+                }
+            }
+
+            if (matchedInNote.length === 0) {
+                const directId = this.extractEventIdFromUrl(item.url ?? item.link ?? '') ||
+                    this.extractEventIdFromUrl(rawHtml) ||
+                    (item.eventId != null ? this.extractEventIdFromUrl(String(item.eventId)) : null);
+                if (directId) {
+                    const title = plainText || tieuDe;
+                    matchedInNote.push({ eventId: directId, title });
+                    addEvent(directId, tieuDe, title);
+                }
+            }
+
+            notes.push({
+                tieuDe,
+                text: plainText,
+                events: matchedInNote
+            });
+        }
+
+        return { events, notes };
+    }
+
+    async getNotificationNotes() {
+        const result = await this.request('GET', '/notification/getNote');
+        if (!result || result.success === false) {
+            return {
+                ...result,
+                success: false,
+                events: [],
+                notes: [],
+                message: result?.message || 'Không thể tải thông báo sự kiện từ Portal'
+            };
+        }
+        const rawBody = Array.isArray(result.body) ? result.body : (Array.isArray(result.data) ? result.data : []);
+        const { events, notes } = this.extractEventsFromNotes(rawBody);
+        return {
+            ...result,
+            success: true,
+            body: rawBody,
+            events,
+            notes
+        };
+    }
+
+    async getEventDetail(eventId) {
+        const id = this.parsePositiveInteger(eventId, 'eventId');
+        const result = await this.request('GET', `/eventWeb/getDetail/${id}`);
+        const ok = result && result.success !== false && !result.isServerError && !result.isNetworkError && !result.isUnauthorized && !result.isRateLimit;
+        return { ...result, success: ok, data: result?.body ?? null, message: result?.message || '' };
+    }
+
+    async getEventDates(eventId) {
+        const id = this.parsePositiveInteger(eventId, 'eventId');
+        const result = await this.request('GET', `/eventWeb/getDate?eventId=${id}`);
+        const ok = result && result.success !== false && !result.isServerError && !result.isNetworkError && !result.isUnauthorized && !result.isRateLimit;
+        const list = Array.isArray(result?.body) ? result.body : [];
+        return { ...result, success: ok, data: list, message: result?.message || '' };
+    }
+
+    async getEventObjects(eventId) {
+        const id = this.parsePositiveInteger(eventId, 'eventId');
+        const result = await this.request('GET', `/eventWeb/getObject?eventId=${id}`);
+        const ok = result && result.success !== false && !result.isServerError && !result.isNetworkError && !result.isUnauthorized && !result.isRateLimit;
+        const raw = result?.body;
+        const list = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? [raw] : []);
+        return { ...result, success: ok, data: list, message: result?.message || '' };
+    }
+
+    async getEventInfo(eventId) {
+        const id = this.parsePositiveInteger(eventId, 'eventId');
+        const result = await this.request('GET', `/eventWeb/getInfo?eventId=${id}`);
+        const ok = result && result.success !== false && !result.isServerError && !result.isNetworkError && !result.isUnauthorized && !result.isRateLimit;
+        return { ...result, success: ok, data: result?.body ?? null, message: result?.message || '' };
+    }
 
     parsePositiveInteger(value, label, optional = false) {
         const text = String(value ?? '').trim();
@@ -411,7 +623,9 @@ class ApiClient {
         const { endpoint, payload } = this.buildEventRegistration(eventId, dateId, objectId);
         const result = await this.request('POST', endpoint, payload, false, shouldContinue, onProgress);
         const isSuccess = result?.success === true;
-        return { ...result, success: isSuccess, message: result?.message || (isSuccess ? 'Đăng ký sự kiện thành công' : 'Portal chưa xác nhận đăng ký thành công') };
+        const message = result?.message || (isSuccess ? 'Đăng ký sự kiện thành công' : 'Portal chưa xác nhận đăng ký thành công');
+        const alreadyRegistered = !isSuccess && this.isEventAlreadyRegistered(message);
+        return { ...result, success: isSuccess, alreadyRegistered, message };
     }
 
     async cancelEvent(eventId) {
@@ -498,19 +712,22 @@ class ApiClient {
     async registerMainClass(classId) {
         const result = await this.request('POST', `/dkhp/dangKyLopHocPhan?idLopHocPhan=${classId}`);
         const isSuccess = result.success === true;
-        return { ...result, success: isSuccess, message: result.message || (isSuccess ? 'Đăng ký thành công' : 'Không xác định được kết quả đăng ký') };
+        const message = result.message || (isSuccess ? 'Đăng ký thành công' : 'Không xác định được kết quả đăng ký');
+        return { ...result, success: isSuccess, alreadyRegistered: !isSuccess && this.isCourseAlreadyRegistered(message), message };
     }
 
     async registerExtraClass(classId) {
         const result = await this.request('POST', `/dkhpdk/dangKyLopHocPhan?idLopHocPhan=${classId}`);
         const isSuccess = result.success === true;
-        return { ...result, success: isSuccess, message: result.message || (isSuccess ? 'Đăng ký thành công' : 'Không xác định được kết quả đăng ký') };
+        const message = result.message || (isSuccess ? 'Đăng ký thành công' : 'Không xác định được kết quả đăng ký');
+        return { ...result, success: isSuccess, alreadyRegistered: !isSuccess && this.isCourseAlreadyRegistered(message), message };
     }
 
     async registerImprovementClass(classId) {
         const result = await this.request('POST', `/dkhp/dangKyLopHocPhan?idLopHocPhan=${classId}`);
         const isSuccess = result.success === true;
-        return { ...result, success: isSuccess, message: result.message || (isSuccess ? 'Đăng ký thành công' : 'Không xác định được kết quả đăng ký') };
+        const message = result.message || (isSuccess ? 'Đăng ký thành công' : 'Không xác định được kết quả đăng ký');
+        return { ...result, success: isSuccess, alreadyRegistered: !isSuccess && this.isCourseAlreadyRegistered(message), message };
     }
 
     async cancelRegistration(idDangKy) {

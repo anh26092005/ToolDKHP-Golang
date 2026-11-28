@@ -27,7 +27,7 @@ export async function onRequest(context) {
         const method = String(payload.method || 'GET').toUpperCase();
         const endpoint = typeof payload.endpoint === 'string' ? payload.endpoint : '';
         if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method) ||
-            !/^\/(dkhp|dkhpdk|eventWeb)\//.test(endpoint) ||
+            !/^\/(dkhp|dkhpdk|eventWeb|notification)\//.test(endpoint) ||
             /[\\#%]/.test(endpoint.split('?')[0]) || endpoint.includes('#') ||
             endpoint.split('?')[0].split('/').some(part => part === '.' || part === '..')) {
             return jsonResponse({ success: false, message: 'Endpoint không hợp lệ' }, 400);

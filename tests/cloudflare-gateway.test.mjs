@@ -14,16 +14,23 @@ function gatewayRequest(payload) {
 
 test('gateway forwards allowed request and preserves UTF-8 response', async () => {
     const originalFetch = globalThis.fetch;
+    const seen = [];
     globalThis.fetch = async (url, options) => {
-        assert.equal(url, 'https://portal.ut.edu.vn/api/v1/dkhp/test?id=1');
+        seen.push(url);
         assert.equal(options.headers.get('Authorization'), 'Bearer example');
         return new Response(JSON.stringify({ success: true, message: 'Đăng ký thành công' }), { status: 200 });
     };
     try {
-        const request = gatewayRequest({ method: 'GET', endpoint: '/dkhp/test?id=1', token: 'example' });
-        const response = await onRequest({ request, params: { path: ['gateway'] }, env: {} });
-        const body = await response.json();
-        assert.equal(JSON.parse(Buffer.from(body.r, 'base64').toString('utf8')).message, 'Đăng ký thành công');
+        for (const endpoint of ['/dkhp/test?id=1', '/notification/getNote']) {
+            const request = gatewayRequest({ method: 'GET', endpoint, token: 'example' });
+            const response = await onRequest({ request, params: { path: ['gateway'] }, env: {} });
+            const body = await response.json();
+            assert.equal(JSON.parse(Buffer.from(body.r, 'base64').toString('utf8')).message, 'Đăng ký thành công');
+        }
+        assert.deepEqual(seen, [
+            'https://portal.ut.edu.vn/api/v1/dkhp/test?id=1',
+            'https://portal.ut.edu.vn/api/v1/notification/getNote'
+        ]);
     } finally {
         globalThis.fetch = originalFetch;
     }

@@ -309,6 +309,7 @@ async function handleLogout() {
 
     saveEventFormState();
     stopAutoEvent();
+    if (typeof resetEventsModuleOnLogout === 'function') resetEventsModuleOnLogout();
     await api.logout();
     showLoginPage();
     showToast('Đã đăng xuất', 'info');
@@ -401,6 +402,9 @@ function showDashboard(studentInfo) {
     // Tự động khôi phục lại các môn học và cấu hình đã nhập trước đó
     try { restoreRegisterFormState(); } catch (e) { }
     restoreEventFormState();
+    if (typeof initEventsModule === 'function') {
+        try { initEventsModule(); } catch (e) { }
+    }
 
     // Prefetch registered schedules
     try { updateRegisteredSchedules(); } catch (e) { }
@@ -419,6 +423,10 @@ function switchTab(tab) {
     document.querySelectorAll('.tab-content').forEach(content => {
         content.classList.toggle('active', content.id === `tab-${tab}`);
     });
+
+    if (tab === 'events' && typeof onEventsTabOpened === 'function') {
+        onEventsTabOpened();
+    }
 }
 
 // ==================== Auto Registration (Tab 1) ====================
@@ -483,17 +491,49 @@ async function startAutoRegister() {
     runLocalDirect();
 }
 
-async function runLocalRegisterLoop(initialClassIds, type, loop, delay, delayMax) {
+async function runLocalRegisterLoop(initialClassIds, type, _unusedLoop, delay, delayMax) {
+    const checkCourseAlreadyRegistered = (res) => {
+        if (!res || res.success === true) return false;
+        if (res.alreadyRegistered === true) return true;
+        if (typeof api !== 'undefined' && api && typeof api.isCourseAlreadyRegistered === 'function') {
+            return api.isCourseAlreadyRegistered(res.message);
+        }
+        const msg = String(res.message ?? '').normalize('NFC').toLowerCase().trim();
+        if (!msg) return false;
+        const excluded = [
+            'không cho phép', 'chưa cho phép', 'không được phép', 'không thể',
+            'không hợp lệ', 'không tồn tại', 'không tìm thấy',
+            'chưa mở', 'chưa đến', 'ngoài thời gian', 'hết thời gian', 'hết hạn', 'đóng đăng ký', 'bị khóa', 'đã khóa',
+            'đã đầy', 'đủ sĩ số', 'đủ số lượng', 'hết chỗ', 'hết slot', 'vượt quá', 'quá số tín chỉ', 'tối đa', 'tối thiểu',
+            'trùng lịch', 'trùng tiết', 'trùng thời khóa biểu', 'trùng tkb', 'trùng ca', 'trùng giờ', 'xung đột',
+            'tiên quyết', 'học trước', 'song hành', 'chưa đăng ký', 'hủy đăng ký', 'quá tải'
+        ];
+        if (excluded.some(term => msg.includes(term))) return false;
+        return (
+            msg.includes('đã được đăng ký') ||
+            msg.includes('đã có trong danh sách đăng ký') ||
+            msg.includes('đã tồn tại trong danh sách đăng ký') ||
+            msg.includes('đã nằm trong danh sách đăng ký') ||
+            /(?:bạn|sinh viên)\s+đã\s+đăng\s+ký\s+(?:học phần|môn học|môn|lớp)/i.test(msg) ||
+            /(?:học phần|môn học|lớp học phần|môn|lớp)(?:\s+này)?\s+đã\s+(?:được\s+)?đăng\s+ký\b/i.test(msg) ||
+            /đã\s+đăng\s+ký\s+(?:học phần|môn học|lớp học phần|lớp|môn)(?:\s+này)?\b/i.test(msg) ||
+            /trùng\s+(?:mã\s+)?(?:học phần|môn học)\b/i.test(msg) ||
+            /\balready\s+registered\b/i.test(msg)
+        );
+    };
+
     let pendingClassIds = [...initialClassIds];
-    updateStatus('Đang đăng ký tự động...');
-    addLog('register-log', `🚀 Bắt đầu spam trên trình duyệt: ${pendingClassIds.length} môn (${pendingClassIds.join(', ')}), tối đa ${loop} lượt`, 'info');
-    addLog('register-log', `🛡️ Tự phục hồi: Đã bật Auto Re-login khi đứt phiên & chống mất lượt khi cổng trường quá tải.`, 'info');
+    const minDelay = Math.max(1, Number(delay) || 50);
+    const maxDelay = Math.max(minDelay, Number(delayMax) || 100);
+    updateStatus('Đang spam đăng ký liên tục...');
+    addLog('register-log', `🚀 Bắt đầu spam liên tục trên trình duyệt: ${pendingClassIds.length} lớp (${pendingClassIds.join(', ')}) — chỉ dừng khi môn học đăng ký thành công hoặc đã được đăng ký!`, 'info');
+    addLog('register-log', `🛡️ Tự phục hồi: Đã bật Auto Re-login khi đứt phiên & tự động vượt qua lỗi cổng trường quá tải.`, 'info');
 
     let currentIteration = 0;
     let consecutiveServerErrorCount = 0;
 
-    while (currentIteration < loop && autoRegisterRunning && pendingClassIds.length > 0) {
-        addLog('register-log', `===== Lượt thử ${currentIteration + 1}/${loop} (Còn ${pendingClassIds.length} môn) =====`, 'info');
+    while (autoRegisterRunning && pendingClassIds.length > 0) {
+        addLog('register-log', `===== Vòng spam #${currentIteration + 1} (Còn ${pendingClassIds.length} lớp đang săn) =====`, 'info');
 
         const currentBatch = [...pendingClassIds];
         let iterationRetryNeeded = false;
@@ -509,13 +549,19 @@ async function runLocalRegisterLoop(initialClassIds, type, loop, delay, delayMax
             else if (type === 'extra') result = await api.registerExtraClass(classId);
             else result = await api.registerImprovementClass(classId);
 
-            if (result.success) {
+            const isAlreadyRegistered = checkCourseAlreadyRegistered(result);
+
+            if (result.success || isAlreadyRegistered) {
                 consecutiveServerErrorCount = 0;
-                addLog('register-log', `✅ THÀNH CÔNG: ${result.message} (Lớp: ${classId})`, 'success');
-                
+                if (isAlreadyRegistered) {
+                    addLog('register-log', `✅ ĐÃ ĐƯỢC ĐĂNG KÝ: ${result.message} (Lớp: ${classId}) — Dừng spam môn này`, 'success');
+                } else {
+                    addLog('register-log', `✅ THÀNH CÔNG: ${result.message} (Lớp: ${classId})`, 'success');
+                }
+
                 // Tìm xem lớp này có thuộc nhóm môn (courseGroup) nào không
                 const strClassId = String(classId);
-                const matchedGroup = (_activeCourseGroups || []).find(g => 
+                const matchedGroup = (_activeCourseGroups || []).find(g =>
                     g.classIds && g.classIds.map(String).includes(strClassId)
                 );
 
@@ -523,10 +569,10 @@ async function runLocalRegisterLoop(initialClassIds, type, loop, delay, delayMax
                     const siblingIds = matchedGroup.classIds.map(String);
                     const otherSiblings = siblingIds.filter(id => id !== strClassId);
                     pendingClassIds = pendingClassIds.filter(id => !siblingIds.includes(String(id)));
-                    addLog('register-log', `🎉 Môn [${matchedGroup.tenHocPhan || matchedGroup.maHocPhan}] đã đăng ký thành công lớp ${strClassId}! Tự động loại bỏ ${otherSiblings.length} lớp dự phòng còn lại (${otherSiblings.join(', ')}) khỏi danh sách chờ.`, 'success');
+                    addLog('register-log', `🎉 Môn [${matchedGroup.tenHocPhan || matchedGroup.maHocPhan}] đã hoàn tất ở lớp ${strClassId}! Tự động loại bỏ ${otherSiblings.length} lớp dự phòng (${otherSiblings.join(', ')}) khỏi hàng đợi.`, 'success');
                 } else {
                     pendingClassIds = pendingClassIds.filter(id => String(id) !== strClassId);
-                    addLog('register-log', `🗑️ Đã xóa lớp ${classId} khỏi danh sách chờ. Còn lại: ${pendingClassIds.length} môn`, 'info');
+                    addLog('register-log', `🗑️ Đã hoàn tất lớp ${classId} và xóa khỏi danh sách chờ. Còn lại: ${pendingClassIds.length} lớp`, 'info');
                 }
 
                 // Cập nhật textarea giao diện & lưu vào localStorage
@@ -536,13 +582,13 @@ async function runLocalRegisterLoop(initialClassIds, type, loop, delay, delayMax
                 }
                 saveRegisterFormState();
 
-                showToast(`Đăng ký thành công lớp ${classId}!`, 'success');
+                showToast(isAlreadyRegistered ? `Môn học của lớp ${classId} đã được đăng ký!` : `Đăng ký thành công lớp ${classId}!`, 'success');
                 if (typeof playSuccessSound === 'function') playSuccessSound();
-                updateRegisteredSchedules(); // Update schedules
+                if (typeof updateRegisteredSchedules === 'function') updateRegisteredSchedules();
 
-                // Nếu đã đăng ký hết tất cả các ID thì mới dừng
+                // Chỉ dừng khi đã hoàn tất tất cả các lớp/môn trong danh sách
                 if (pendingClassIds.length === 0) {
-                    addLog('register-log', '🎉 ĐÃ ĐĂNG KÝ THÀNH CÔNG TẤT CẢ CÁC LỚP!', 'success');
+                    addLog('register-log', '🎉 ĐÃ HOÀN TẤT ĐĂNG KÝ TẤT CẢ CÁC MÔN HỌC!', 'success');
                     stopAutoRegisterLocally('Hoàn thành');
                     return;
                 }
@@ -557,9 +603,9 @@ async function runLocalRegisterLoop(initialClassIds, type, loop, delay, delayMax
                 const relogged = await api.tryAutoRelogin();
                 if (relogged) {
                     addLog('register-log', `✅ Đã đăng nhập lại thành công! Thử lại ngay lớp: ${classId}...`, 'success');
-                    updateStatus('Đang đăng ký tự động...');
+                    updateStatus('Đang spam đăng ký liên tục...');
                     iterationRetryNeeded = true;
-                    break; // Ngắt batch này để thử lại ngay
+                    break;
                 } else if (!api.getCredentials()) {
                     addLog('register-log', `❌ Không có thông tin đăng nhập đã lưu. Vui lòng đăng nhập lại và chọn ghi nhớ.`, 'error');
                     stopAutoRegisterLocally('Hết phiên');
@@ -574,39 +620,34 @@ async function runLocalRegisterLoop(initialClassIds, type, loop, delay, delayMax
                 // Xử lý khi cổng trường nghẽn 500/502/503/504 hoặc rớt mạng
                 consecutiveServerErrorCount++;
                 const waitTime = Math.min(2000 + consecutiveServerErrorCount * 500, 5000);
-                addLog('register-log', `⚠️ Cổng trường quá tải/nghẽn mạng (${result.message}). Giữ nguyên lượt thử, tự động chờ ${waitTime / 1000}s rồi thử lại...`, 'warning');
+                addLog('register-log', `⚠️ Cổng trường quá tải/nghẽn mạng (${result.message}). Tự động chờ ${waitTime / 1000}s rồi spam tiếp...`, 'warning');
                 updateStatus(`Đang chờ cổng trường hồi phục (${waitTime / 1000}s)...`);
                 await new Promise(resolve => setTimeout(resolve, waitTime));
-                updateStatus('Đang đăng ký tự động...');
+                updateStatus('Đang spam đăng ký liên tục...');
                 iterationRetryNeeded = true;
-                break; // Thử lại batch này, không tăng currentIteration!
+                break;
             } else {
-                // Thất bại nghiệp vụ bình thường (Lớp đầy, trùng lịch...)
+                // Thất bại nghiệp vụ (Lớp học phần không cho phép đăng ký, Lớp đầy, Chưa mở...) -> TIẾP TỤC SPAM!
                 consecutiveServerErrorCount = 0;
-                addLog('register-log', `❌ Thất bại: ${result.message} (Lớp: ${classId})`, 'error');
+                addLog('register-log', `❌ Lớp ${classId}: ${result.message} — Tiếp tục spam...`, 'error');
             }
         }
 
         if (iterationRetryNeeded) {
-            // Không tăng currentIteration để không bị mất lượt oan!
             continue;
         }
 
         currentIteration++;
 
-        if (currentIteration < loop && autoRegisterRunning && pendingClassIds.length > 0) {
-            const currentDelay = Math.floor(Math.random() * (delayMax - delay + 1)) + delay;
-            addLog('register-log', `⏳ Chờ ${currentDelay}ms trước lượt tiếp theo...`, 'warning');
+        if (autoRegisterRunning && pendingClassIds.length > 0) {
+            const currentDelay = Math.floor(Math.random() * (maxDelay - minDelay + 1)) + minDelay;
+            addLog('register-log', `⏳ Nghỉ ${currentDelay}ms trước vòng spam tiếp theo...`, 'warning');
             await new Promise(resolve => setTimeout(resolve, currentDelay));
         }
     }
 
-    if (autoRegisterRunning) {
-        if (pendingClassIds.length === 0) {
-            addLog('register-log', '🎉 ĐÃ ĐĂNG KÝ THÀNH CÔNG TẤT CẢ CÁC LỚP!', 'success');
-        } else {
-            addLog('register-log', `🛑 Đã hoàn thành tất cả các lượt thử. Còn lại ${pendingClassIds.length} lớp chưa đăng ký: ${pendingClassIds.join(', ')}`, 'warning');
-        }
+    if (autoRegisterRunning && pendingClassIds.length === 0) {
+        addLog('register-log', '🎉 ĐÃ HOÀN TẤT ĐĂNG KÝ TẤT CẢ CÁC MÔN HỌC!', 'success');
         stopAutoRegisterLocally('Hoàn thành');
     }
 }
@@ -1878,6 +1919,36 @@ function addStep2ModalLog(message, type = 'info') {
 }
 
 async function runStep2LiveAutoRegister() {
+    const isAlreadyRegisteredResult = (res) => {
+        if (!res || res.success === true) return false;
+        if (res.alreadyRegistered === true) return true;
+        if (typeof api !== 'undefined' && api && typeof api.isCourseAlreadyRegistered === 'function') {
+            return api.isCourseAlreadyRegistered(res.message);
+        }
+        const msg = String(res.message ?? '').normalize('NFC').toLowerCase().trim();
+        if (!msg) return false;
+        const excluded = [
+            'không cho phép', 'chưa cho phép', 'không được phép', 'không thể',
+            'không hợp lệ', 'không tồn tại', 'không tìm thấy',
+            'chưa mở', 'chưa đến', 'ngoài thời gian', 'hết thời gian', 'hết hạn', 'đóng đăng ký', 'bị khóa', 'đã khóa',
+            'đã đầy', 'đủ sĩ số', 'đủ số lượng', 'hết chỗ', 'hết slot', 'vượt quá', 'quá số tín chỉ', 'tối đa', 'tối thiểu',
+            'trùng lịch', 'trùng tiết', 'trùng thời khóa biểu', 'trùng tkb', 'trùng ca', 'trùng giờ', 'xung đột',
+            'tiên quyết', 'học trước', 'song hành', 'chưa đăng ký', 'hủy đăng ký', 'quá tải'
+        ];
+        if (excluded.some(term => msg.includes(term))) return false;
+        return (
+            msg.includes('đã được đăng ký') ||
+            msg.includes('đã có trong danh sách đăng ký') ||
+            msg.includes('đã tồn tại trong danh sách đăng ký') ||
+            msg.includes('đã nằm trong danh sách đăng ký') ||
+            /(?:bạn|sinh viên)\s+đã\s+đăng\s+ký\s+(?:học phần|môn học|môn|lớp)/i.test(msg) ||
+            /(?:học phần|môn học|lớp học phần|môn|lớp)(?:\s+này)?\s+đã\s+(?:được\s+)?đăng\s+ký\b/i.test(msg) ||
+            /đã\s+đăng\s+ký\s+(?:học phần|môn học|lớp học phần|lớp|môn)(?:\s+này)?\b/i.test(msg) ||
+            /trùng\s+(?:mã\s+)?(?:học phần|môn học)\b/i.test(msg) ||
+            /\balready\s+registered\b/i.test(msg)
+        );
+    };
+
     _step2AutoRegisterRunning = true;
 
     const stopBtn = document.getElementById('step2-modal-stop-btn');
@@ -1889,17 +1960,16 @@ async function runStep2LiveAutoRegister() {
     const bottomStatusEl = document.getElementById('spam-bottom-status');
     if (bottomStatusEl) {
         bottomStatusEl.style.color = '#2563eb';
-        bottomStatusEl.textContent = 'Đang spam request các lớp học...';
+        bottomStatusEl.textContent = 'Đang spam request liên tục các lớp học...';
     }
 
-    addStep2ModalLog(`🚀 Bắt đầu spam request cho ${_activeCourseGroups.length} môn học đã chọn (Delay ngẫu nhiên)...`, 'info');
+    addStep2ModalLog(`🚀 Bắt đầu spam liên tục cho ${_activeCourseGroups.length} môn học đã chọn (Chỉ dừng khi môn học đăng ký thành công hoặc đã được đăng ký)...`, 'info');
 
     let iteration = 0;
-    const maxLoop = _step2ModalLoopCount;
     let consecutiveErrors = 0;
 
-    while (iteration < maxLoop && _step2AutoRegisterRunning) {
-        // Chỉ lấy những môn CHƯA thành công (môn đã thành công sẽ tự động bị loại bỏ)
+    while (_step2AutoRegisterRunning) {
+        // Chỉ lấy những môn CHƯA thành công (môn đã thành công hoặc đã đăng ký sẽ tự động bị loại bỏ)
         const pendingGroups = _activeCourseGroups.filter(g => g.status !== 'success');
         if (pendingGroups.length === 0) {
             break;
@@ -1907,7 +1977,7 @@ async function runStep2LiveAutoRegister() {
 
         iteration++;
         let retryIteration = false;
-        addStep2ModalLog(`===== Vòng spam ${iteration}/${maxLoop} (Còn ${pendingGroups.length} môn chưa xong) =====`, 'info');
+        addStep2ModalLog(`===== Vòng spam #${iteration} (Còn ${pendingGroups.length} môn chưa xong) =====`, 'info');
 
         for (const group of pendingGroups) {
             if (!_step2AutoRegisterRunning) break;
@@ -1949,27 +2019,32 @@ async function runStep2LiveAutoRegister() {
                     const waitMs = Math.min(2000 + consecutiveErrors * 500, 5000);
                     group.currentMsg = `Portal chưa sẵn sàng, thử lại sau ${waitMs / 1000} giây`;
                     updateCourseSpamMsg(group.maHocPhan, group.currentMsg, '#b45309');
-                    addStep2ModalLog(`⚠️ ${group.currentMsg}. Giữ nguyên danh sách và lượt thử.`, 'warning');
+                    addStep2ModalLog(`⚠️ ${group.currentMsg}. Giữ nguyên danh sách lớp.`, 'warning');
                     await new Promise(r => setTimeout(r, waitMs));
                     retryIteration = true;
                     break;
                 }
                 consecutiveErrors = 0;
-                if (result && result.success) {
+                const alreadyReg = isAlreadyRegisteredResult(result);
+                if (result && (result.success || alreadyReg)) {
                     group.status = 'success';
                     group.successfulClassId = String(classId);
-                    const succMsg = `✓ Đã đăng ký thành công lớp ${classId}! (Tự động loại bỏ khỏi hàng đợi)`;
+                    const succMsg = alreadyReg
+                        ? `✓ Môn học đã được đăng ký (${result.message || `lớp ${classId}`}) — Đã dừng spam môn này!`
+                        : `✓ Đã đăng ký thành công lớp ${classId}! (Tự động loại bỏ khỏi hàng đợi)`;
                     group.currentMsg = succMsg;
                     updateCourseSpamMsg(group.maHocPhan, succMsg, '#15803d', true);
-                    
                     // Thông báo âm thanh & Toast
                     if (typeof playSuccessSound === 'function') playSuccessSound();
-                    showToast(`🎉 THÀNH CÔNG: [${group.maHocPhan}] ${group.tenHocPhan} đã vào lớp ${classId}! Tự động loại môn này khỏi vòng spam.`, 'success');
-                    addStep2ModalLog(`🎉 THÀNH CÔNG: [${group.maHocPhan}] ${group.tenHocPhan} đã vào lớp ${classId}! Đã loại khỏi danh sách spam.`, 'success');
-                    
+                    if (alreadyReg) {
+                        showToast(`✅ [${group.maHocPhan}] ${group.tenHocPhan}: Môn học đã được đăng ký! Tự động loại khỏi vòng spam.`, 'success');
+                        addStep2ModalLog(`✅ [${group.maHocPhan}] ${group.tenHocPhan} đã được đăng ký (${result.message}). Đã loại khỏi danh sách spam.`, 'success');
+                    } else {
+                        showToast(`🎉 THÀNH CÔNG: [${group.maHocPhan}] ${group.tenHocPhan} đã vào lớp ${classId}! Tự động loại môn này khỏi vòng spam.`, 'success');
+                        addStep2ModalLog(`🎉 THÀNH CÔNG: [${group.maHocPhan}] ${group.tenHocPhan} đã vào lớp ${classId}! Đã loại khỏi danh sách spam.`, 'success');
+                    }
                     if (typeof updateRegisteredSchedules === 'function') updateRegisteredSchedules();
                     if (typeof loadRegisteredCourses === 'function') loadRegisteredCourses();
-                    
                     // Ngắt môn này ngay để chuyển sang spam các môn tiếp theo còn lại
                     break;
                 } else {
@@ -1977,7 +2052,7 @@ async function runStep2LiveAutoRegister() {
                     const failMsg = `Lớp ${classId}: ${rawMsg}`;
                     group.currentMsg = failMsg;
                     updateCourseSpamMsg(group.maHocPhan, failMsg, '#dc2626');
-                    addStep2ModalLog(`❌ [${group.maHocPhan}] Lớp ${classId}: ${rawMsg}`, 'error');
+                    addStep2ModalLog(`❌ [${group.maHocPhan}] Lớp ${classId}: ${rawMsg} — Tiếp tục spam...`, 'error');
                 }
 
                 // Delay ngẫu nhiên giữa các request
@@ -2008,9 +2083,9 @@ async function runStep2LiveAutoRegister() {
     const allSuccess = _activeCourseGroups.every(g => g.status === 'success');
     if (allSuccess) {
         if (bottomStatusEl) {
-            bottomStatusEl.innerHTML = '<span style="color: #15803d;">🎉 ĐÃ ĐĂNG KÝ THÀNH CÔNG TẤT CẢ CÁC MÔN HỌC!</span>';
+            bottomStatusEl.innerHTML = '<span style="color: #15803d;">🎉 ĐÃ HOÀN TẤT ĐĂNG KÝ TẤT CẢ CÁC MÔN HỌC!</span>';
         }
-        addStep2ModalLog('🏆 CHÚC MỪNG! ĐÃ ĐĂNG KÝ THÀNH CÔNG TOÀN BỘ DANH SÁCH MÔN HỌC!', 'success');
+        addStep2ModalLog('🏆 CHÚC MỪNG! ĐÃ HOÀN TẤT ĐĂNG KÝ TOÀN BỘ DANH SÁCH MÔN HỌC!', 'success');
     } else {
         if (bottomStatusEl) {
             bottomStatusEl.innerHTML = '<span style="color: #475569;">Đã tạm dừng spam</span>';
@@ -2807,9 +2882,7 @@ function renderRegisteredTable(tableId, courses, type = 'main') {
             </td>
             <td>
                 <div style="display: flex; align-items: flex-start; gap: 6px;">
-                    <button class="btn-icon" onclick="viewClassDetail('${idDangKy}', 'registered', '${classDataEncoded}')" 
-                        title="Xem lịch học chi tiết" 
-                        style="background: #e0f2fe; color: #0284c7; border: none; border-radius: 6px; padding: 3px 5px; cursor: pointer; flex-shrink: 0; font-size: 12px;">
+                    <button class="btn-icon" onclick="viewClassDetail('${idDangKy}', 'registered', '${classDataEncoded}')"                        title="Xem lịch học chi tiết"                        style="background: #e0f2fe; color: #0284c7; border: none; border-radius: 6px; padding: 3px 5px; cursor: pointer; flex-shrink: 0; font-size: 12px;">
                         📅
                     </button>
                     <div>
@@ -3108,8 +3181,7 @@ async function lookupImprovementClass() {
                     <span>🎯</span> KẾT QUẢ TÌM THẤY MÃ HỌC PHẦN
                 </div>
                 <div style="font-size: 16px; font-weight: 700; color: #0f172a; margin-top: 3px;">
-                    Mã HP: <span style="color: #1d4ed8; font-family: monospace; font-size: 18px; background: #eff6ff; padding: 1px 8px; border-radius: 4px; border: 1px solid #bfdbfe;">${escapeHtml(foundMaHP)}</span> 
-                    ${foundTenHP ? `— <span style="color: #1e293b;">${escapeHtml(foundTenHP)}</span>` : ''}
+                    Mã HP: <span style="color: #1d4ed8; font-family: monospace; font-size: 18px; background: #eff6ff; padding: 1px 8px; border-radius: 4px; border: 1px solid #bfdbfe;">${escapeHtml(foundMaHP)}</span>                    ${foundTenHP ? `— <span style="color: #1e293b;">${escapeHtml(foundTenHP)}</span>` : ''}
                 </div>
                 <div style="font-size: 12.5px; color: #64748b; margin-top: 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                     ${foundTenLop ? `<span>Lớp: <strong>${escapeHtml(foundTenLop)}</strong></span>` : ''}
@@ -3122,13 +3194,11 @@ async function lookupImprovementClass() {
                 </div>
             </div>
             <div style="display: flex; gap: 8px; align-items: center;">
-                <button class="btn btn-sm btn-outline" onclick="copyImprovementMaHP('${escapeHtml(foundMaHP)}')" 
-                    style="border-radius: 6px; font-weight: 600; background: white; border-color: #cbd5e1; display: flex; align-items: center; gap: 4px;">
+                <button class="btn btn-sm btn-outline" onclick="copyImprovementMaHP('${escapeHtml(foundMaHP)}')"                    style="border-radius: 6px; font-weight: 600; background: white; border-color: #cbd5e1; display: flex; align-items: center; gap: 4px;">
                     📋 Sao chép Mã HP
                 </button>
                 ${inImprovementList
-            ? `<button class="btn btn-sm btn-primary" onclick="focusImprovementCourseRow('${escapeHtml(foundMaHP)}', '${escapeHtml(foundTenHP)}')" 
-                        style="border-radius: 6px; font-weight: 600; background: linear-gradient(135deg, #2563eb, #1d4ed8); display: flex; align-items: center; gap: 4px;">
+            ? `<button class="btn btn-sm btn-primary" onclick="focusImprovementCourseRow('${escapeHtml(foundMaHP)}', '${escapeHtml(foundTenHP)}')"                        style="border-radius: 6px; font-weight: 600; background: linear-gradient(135deg, #2563eb, #1d4ed8); display: flex; align-items: center; gap: 4px;">
                         🎯 Xem lớp trong bảng
                     </button>`
             : ''
@@ -3608,7 +3678,6 @@ async function viewClassDetail(classId, type, classDataEncoded) {
             </div>
             ` : ''}
         </div>
-        
         <h3 class="mt-3">Lịch học chi tiết</h3>
         <div class="schedule-list">
             ${scheduleHtml}

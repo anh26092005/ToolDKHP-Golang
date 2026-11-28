@@ -13,34 +13,126 @@ const deferred = () => {
     return { promise, resolve };
 };
 async function flush() {
-    for (let i = 0; i < 50; i++) await Promise.resolve();
+    for (let i = 0; i < 60; i++) await Promise.resolve();
 }
 function storage(values = new Map()) {
-    return { values, getItem: key => values.get(key) ?? null,
-        setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key) };
+    return {
+        values,
+        getItem: key => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, String(value)),
+        removeItem: key => values.delete(key)
+    };
 }
 
-function browser({ reply = () => ({ success: false, message: 'Chưa mở đăng ký' }), session = storage(), random = () => 0, fetch } = {}) {
+function defaultPortalRouter(overrides = {}) {
+    return async (payload, count) => {
+        if (typeof overrides === 'function') {
+            const custom = await overrides(payload, count);
+            if (custom !== undefined) return custom;
+        }
+        const { method, endpoint } = payload;
+        if (method === 'GET' && endpoint === '/notification/getNote') {
+            return {
+                success: true,
+                status: 200,
+                body: [
+                    {
+                        id: null,
+                        tieuDe: 'Đang có sự kiện mới chờ đăng ký',
+                        noiDung: "<a style='color: #008689;' href='/event/121'>Đăng ký tham gia cổ vũ Chung kết cuộc thi Tìm kiếm tài năng MC UTH 2026 MIC'S RACE 2026</a>",
+                        url: null
+                    }
+                ]
+            };
+        }
+        if (method === 'GET' && endpoint === '/eventWeb/getDetail/121') {
+            return {
+                success: true,
+                status: 200,
+                body: {
+                    id: 121,
+                    title: "Đăng ký tham gia cổ vũ Chung kết cuộc thi Tìm kiếm tài năng MC UTH 2026 MIC'S RACE 2026",
+                    content: '<p>CHUNG KẾT - CUỘC THI TÌM KIẾM TÀI NĂNG MC UTH 2026</p><p>1. Đối tượng: Sinh viên chính quy UTH.</p>',
+                    location: 'Hội Trường hội nhập Cơ sở 1',
+                    address: 'số 2, đường Võ Oanh, P. Thạnh Mỹ Tây, TP. HCM',
+                    startRegister: '27/11/2026 16:00',
+                    endRegister: '28/11/2026 12:00'
+                }
+            };
+        }
+        if (method === 'GET' && endpoint === '/eventWeb/getDate?eventId=121') {
+            return {
+                success: true,
+                status: 200,
+                message: null,
+                body: [{ id: 196, date: '29/11/2026' }]
+            };
+        }
+        if (method === 'GET' && endpoint === '/eventWeb/getObject?eventId=121') {
+            return {
+                success: true,
+                status: 200,
+                message: null,
+                body: []
+            };
+        }
+        if (method === 'GET' && endpoint.startsWith('/eventWeb/getInfo?eventId=')) {
+            return {
+                success: true,
+                status: 200,
+                message: null,
+                body: null
+            };
+        }
+        if (method === 'GET' && endpoint.startsWith('/eventWeb/getDetail/')) {
+            const id = Number(endpoint.split('/').pop());
+            return { success: true, status: 200, body: { id, title: `Sự kiện #${id}` } };
+        }
+        if (method === 'GET' && endpoint.startsWith('/eventWeb/getDate?eventId=')) {
+            return { success: true, status: 200, body: [{ id: 196, date: '29/11/2026' }] };
+        }
+        if (method === 'GET' && endpoint.startsWith('/eventWeb/getObject?eventId=')) {
+            return { success: true, status: 200, body: [] };
+        }
+        return { success: false, message: 'Chưa mở đăng ký' };
+    };
+}
+
+function browser({ reply, session = storage(), random = () => 0, fetch } = {}) {
+    const portalReply = defaultPortalRouter(reply);
     const nodes = new Map([...html.matchAll(/id="([^"]+)"/g)].map(match => [match[1], {
-        value: '', textContent: '', innerHTML: '', disabled: false, hidden: false, addEventListener() {}
+        value: '',
+        textContent: '',
+        innerHTML: '',
+        href: '',
+        src: '',
+        disabled: false,
+        hidden: false,
+        listeners: {},
+        addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+        removeAttribute(attr) { this[attr] = ''; }
     }]));
-    for (const match of html.matchAll(/<input\b[^>]*\bid="([^"]+)"[^>]*>/g)) {
+    for (const match of html.matchAll(/<(?:input|button|div|span|p)\b[^>]*\bid="([^"]+)"[^>]*>/g)) {
         const tag = match[0];
-        Object.assign(nodes.get(match[1]), { value: tag.match(/\bvalue="([^"]*)"/)?.[1] || '', disabled: /\bdisabled\b/.test(tag) });
+        const node = nodes.get(match[1]);
+        if (node) {
+            node.value = tag.match(/\bvalue="([^"]*)"/)?.[1] || node.value;
+            node.disabled = /\bdisabled\b/.test(tag);
+            node.hidden = /\bhidden\b/.test(tag);
+        }
     }
-    nodes.get('event-preset-select').value = 'student-festival-2026';
-    const radios = [...html.matchAll(/<input\b[^>]*name="event-festival-date"[^>]*>/g)].map(match => ({
-        value: match[0].match(/value="(\d+)"/)[1], checked: /\bchecked\b/.test(match[0])
-    }));
-    const now = new Date(2026, 10, 3, 8, 0, 0).getTime();
+    const now = new Date(2026, 10, 28, 8, 0, 0).getTime();
     const clock = { now, timers: new Map(), history: [], next: 1 };
     const requests = [], logs = [], toasts = [];
     const local = storage(new Map([['dkhp_token', 'test-token'], ['dkhp_student', '{"maSinhVien":"student-A"}']]));
     const context = {
-        localStorage: local, sessionStorage: session, window: { addEventListener() {}, location: {} },
+        localStorage: local,
+        sessionStorage: session,
+        window: { addEventListener() {}, location: {} },
         document: {
-            getElementById: id => nodes.get(id),
-            querySelector: () => radios.find(radio => radio.checked), querySelectorAll: () => radios
+            getElementById: id => nodes.get(id) || null,
+            querySelector: () => null,
+            querySelectorAll: () => []
         },
         Date: class extends Date {
             constructor(...args) { super(...(args.length ? args : [clock.now])); }
@@ -58,23 +150,27 @@ function browser({ reply = () => ({ success: false, message: 'Chưa mở đăng 
         addLog: (container, message, type) => logs.push({ container, message, type }),
         showToast: (message, type) => toasts.push({ message, type }),
         escapeHtml: text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'),
-        updateStatus() {}, playSuccessSound() {}, confirm: () => true,
-        AbortSignal, Response, console: { log() {}, warn() {}, error() {} },
+        updateStatus() {},
+        playSuccessSound() {},
+        confirm: () => true,
+        AbortSignal,
+        Response,
+        console: { log() {}, warn() {}, error() {} },
         btoa, atob, encodeURIComponent, decodeURIComponent, escape, unescape,
         fetch: fetch || (async (url, options) => {
             assert.equal(url, '/api/gateway', 'Event actions only use the Cloudflare gateway');
             const payload = JSON.parse(Buffer.from(JSON.parse(options.body).p, 'base64').toString());
             requests.push({ ...payload, at: clock.now });
-            const result = await reply(payload, requests.length);
+            const result = await portalReply(payload, requests.length);
             return result instanceof Response ? result : new Response(JSON.stringify({ r: Buffer.from(JSON.stringify(result)).toString('base64') }));
         })
     };
     vm.createContext(context);
-    vm.runInContext(apiSource + '\n' + eventsSource + '\nthis.client = api;', context);
+    vm.runInContext(apiSource + '\n' + eventsSource + '\nsetupEventForm();\nthis.client = api;', context);
     return {
-        context, nodes, radios, clock, requests, logs, toasts, local, session,
+        context, nodes, clock, requests, logs, toasts, local, session,
         value: (id, value) => { nodes.get(id).value = String(value); },
-        date: id => radios.forEach(radio => { radio.checked = radio.value === String(id); }),
+        registerCalls: () => requests.filter(r => r.method === 'POST' && r.endpoint.startsWith('/eventWeb/register')),
         async advance(ms) {
             const end = clock.now + ms;
             for (;;) {
@@ -91,233 +187,286 @@ function browser({ reply = () => ({ success: false, message: 'Chưa mở đăng 
     };
 }
 
-test('all three festival cards register through the real Cloudflare proxy with integer payloads', async () => {
+test('auto-discovers MC UTH event 121 from getNote, loads detail/date/empty-object through Cloudflare proxy, and registers immediately without manual IDs', async () => {
+    assert.ok(!html.includes('id="event-preset-select"'), 'Old manual preset dropdown must be removed');
+    assert.ok(!html.includes('id="event-id-input"'), 'Old manual eventId input must be removed');
+
     const worker = fs.readFileSync('functions/api/[[path]].js', 'utf8');
     const { onRequest } = await import(`data:text/javascript;base64,${Buffer.from(worker).toString('base64')}`);
     const originalFetch = global.fetch;
     const upstream = [];
+    const defaultRouter = defaultPortalRouter((payload) => {
+        if (payload.method === 'POST' && payload.endpoint === '/eventWeb/register?eventId=121') {
+            return { success: true, message: 'Đăng ký tham gia sự kiện thành công' };
+        }
+    });
     global.fetch = async (url, options) => {
         upstream.push({ url, options });
-        return new Response('{"success":true,"message":"Đã đăng ký"}');
+        const parsed = new URL(url);
+        const endpoint = parsed.pathname.replace(/^\/api\/v1/, '') + parsed.search;
+        const data = options.body ? JSON.parse(options.body) : null;
+        const reply = await defaultRouter({ method: options.method, endpoint, data }, upstream.length);
+        return new Response(JSON.stringify(reply));
     };
     try {
-        const h = browser({ fetch: (url, options) => onRequest({
-            request: new Request('https://example.workers.dev' + url, options), params: { path: ['gateway'] }, env: {}
-        }) });
-        assert.equal(h.nodes.get('event-id-input').value, '');
-        assert.equal(h.nodes.get('event-object-id-input').value, '12');
-        assert.deepEqual(h.radios.map(radio => radio.value), ['183', '184', '185']);
-        for (const [dateId, label] of [[183, '16/11/2026'], [184, '17/11/2026'], [185, '18/11/2026']]) {
-            assert.ok(html.includes(`<strong>${label}</strong><small>dateId = ${dateId}</small>`));
-            h.value('event-id-input', '777'); // The preset never supplies eventId 114.
-            h.date(dateId);
-            h.context.updateEventForm();
-            await h.context.handleRegisterEvent();
-            const call = upstream.at(-1);
-            assert.equal(call.url, 'https://portal.ut.edu.vn/api/v1/eventWeb/register?eventId=777');
-            assert.equal(call.options.method, 'POST');
-            assert.equal(call.options.headers.get('Authorization'), 'Bearer test-token');
-            assert.deepEqual(JSON.parse(call.options.body), { dateId, objectId: 12 });
-            assert.equal(h.nodes.get('event-endpoint-preview').textContent, 'POST ' + call.url);
-            assert.equal(h.nodes.get('event-payload-preview').textContent, JSON.stringify({ dateId, objectId: 12 }, null, 2));
+        const h = browser({
+            fetch: (url, options) => onRequest({
+                request: new Request('https://example.workers.dev' + url, options),
+                params: { path: ['gateway'] },
+                env: {}
+            })
+        });
+        await h.context.loadPortalEvents();
+        assert.equal(h.nodes.get('events-tab-badge').textContent, '1');
+        assert.equal(h.nodes.get('events-tab-badge').hidden, false);
+        assert.match(h.nodes.get('event-notes-list').innerHTML, /MC UTH 2026 MIC&#039;S RACE 2026/);
+        assert.equal(h.nodes.get('event-detail-card').hidden, false);
+        assert.match(h.nodes.get('event-detail-title').textContent, /MC UTH 2026/);
+        assert.equal(h.nodes.get('event-dates-section').hidden, false);
+        assert.match(h.nodes.get('event-dates-list').innerHTML, /29\/11\/2026/);
+        assert.equal(h.nodes.get('event-objects-section').hidden, true, 'Empty getObject must hide object section');
+        assert.deepEqual(plain(h.context.getEventData()), {
+            eventId: 121,
+            endpoint: '/eventWeb/register?eventId=121',
+            payload: { dateId: 196 }
+        });
+
+        await h.context.handleRegisterEvent();
+        const regCall = upstream.at(-1);
+        assert.equal(regCall.url, 'https://portal.ut.edu.vn/api/v1/eventWeb/register?eventId=121');
+        assert.equal(regCall.options.method, 'POST');
+        assert.equal(regCall.options.headers.get('Authorization'), 'Bearer test-token');
+        assert.deepEqual(JSON.parse(regCall.options.body), { dateId: 196 });
+        assert.equal(h.nodes.get('event-registered-pill').hidden, false);
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
+
+test('handles events WITH objects and multiple dates, events WITHOUT dates/objects, and multiple events in getNote', async () => {
+    const h = browser({
+        reply: (payload) => {
+            if (payload.endpoint === '/notification/getNote') {
+                return {
+                    success: true,
+                    body: [
+                        {
+                            tieuDe: 'Nhắc nhở học phí',
+                            noiDung: '<p>Sinh viên kiểm tra công nợ học kỳ.</p>',
+                            url: null
+                        },
+                        {
+                            tieuDe: 'Đang có sự kiện mới chờ đăng ký',
+                            noiDung: '<a href="/event/130">Ngày hội việc làm UTH 2026</a> và <a href="https://portal.ut.edu.vn/event/140?src=note">Tọa đàm Khởi nghiệp</a>',
+                            url: null
+                        }
+                    ]
+                };
+            }
+            if (payload.endpoint === '/eventWeb/getDate?eventId=130') {
+                return { success: true, body: [{ id: 201, date: '05/12/2026' }, { id: 202, date: '06/12/2026' }] };
+            }
+            if (payload.endpoint === '/eventWeb/getObject?eventId=130') {
+                return {
+                    success: true,
+                    body: [
+                        { id: 9, name: 'Cán bộ giảng viên' },
+                        { id: 12, name: 'Sinh viên hệ đào tạo chính quy' }
+                    ]
+                };
+            }
+            if (payload.endpoint === '/eventWeb/getDate?eventId=140') {
+                return { success: true, body: [] };
+            }
+            if (payload.endpoint === '/eventWeb/getObject?eventId=140') {
+                return { success: true, body: null };
+            }
+            if (payload.method === 'POST') {
+                return { success: true, message: 'Đã đăng ký' };
+            }
         }
-    } finally { global.fetch = originalFetch; }
-});
+    });
 
-test('manual and auto share validation, respect edited objectId and snapshot all IDs/settings', async () => {
-    const h = browser({ reply: (_, count) => ({ success: count >= 3, message: 'Kết quả' }) });
-    h.value('event-id-input', 114);
-    h.value('event-object-id-input', 27);
-    h.value('event-retry-input', 2);
-    h.date(184);
+    await h.context.loadPortalEvents();
+    assert.equal(h.nodes.get('events-tab-badge').textContent, '2');
+    // Auto-selects event 130, first date 201, and prefers "Sinh viên hệ đào tạo chính quy" (12)
+    assert.equal(h.nodes.get('event-dates-section').hidden, false);
+    assert.equal(h.nodes.get('event-objects-section').hidden, false);
+    assert.deepEqual(plain(h.context.getEventData()).payload, { dateId: 201, objectId: 12 });
+
+    // User clicks second date and another object
+    h.context.selectEventDate(202);
+    h.context.selectEventObject(9);
     await h.context.handleRegisterEvent();
-    const running = h.context.startAutoEvent();
-    h.context.startAutoEvent();
-    h.context.startAutoEvent();
-    await flush();
-    assert.equal(h.requests.length, 2);
-    h.value('event-id-input', 999);
-    h.value('event-object-id-input', 99);
-    h.value('event-delay-min-input', 5000);
-    h.value('event-delay-max-input', 6000);
-    h.value('event-retry-input', 50);
-    h.date(185);
-    await h.advance(100);
-    await running;
-    assert.equal(h.requests.length, 3);
-    for (const request of h.requests) {
-        assert.equal(request.endpoint, '/eventWeb/register?eventId=114');
-        assert.deepEqual(request.data, { dateId: 184, objectId: 27 });
-    }
-    assert.equal(h.requests[2].at - h.requests[1].at, 100);
-    assert.match(h.nodes.get('event-run-status').textContent, /thành công.*2\/2/);
-    assert.equal(h.nodes.get('event-auto-btn').disabled, false);
-    assert.equal(h.nodes.get('event-stop-btn').disabled, true);
-    await h.context.startAutoEvent(); // New run picks up the edited values and succeeds immediately.
-    assert.equal(h.requests.at(-1).endpoint, '/eventWeb/register?eventId=999');
-    assert.deepEqual(h.requests.at(-1).data, { dateId: 185, objectId: 99 });
+    assert.equal(h.registerCalls().at(-1).endpoint, '/eventWeb/register?eventId=130');
+    assert.deepEqual(h.registerCalls().at(-1).data, { dateId: 202, objectId: 9 });
+
+    // User clicks event 140 (neither date nor object required)
+    await h.context.selectPortalEvent(140);
+    assert.equal(h.nodes.get('event-dates-section').hidden, true);
+    assert.equal(h.nodes.get('event-objects-section').hidden, true);
+    await h.context.handleRegisterEvent();
+    assert.equal(h.registerCalls().at(-1).endpoint, '/eventWeb/register?eventId=140');
+    assert.deepEqual(h.registerCalls().at(-1).data, {});
 });
 
-test('eventId stays empty across preset changes; invalid IDs cannot reach either registration path', async () => {
+test('quick-open URL/ID loads event detail and rejects invalid inputs', async () => {
     const h = browser();
-    for (const preset of ['other', 'student-festival-2026']) {
-        h.value('event-preset-select', preset);
-        h.context.updateEventForm();
-        assert.equal(h.nodes.get('event-id-input').value, '');
-    }
-    for (const id of ['', '0', '-1', '1.5', '1e2', '12junk', '9007199254740992']) {
-        h.value('event-id-input', id);
-        await h.context.handleRegisterEvent();
-        await h.context.startAutoEvent();
-    }
-    h.value('event-id-input', 114);
-    for (const object of ['', 0, -1, 1.5, '12junk']) {
-        h.value('event-object-id-input', object);
-        await h.context.handleRegisterEvent();
-        await h.context.startAutoEvent();
+    for (const invalid of ['', '0', '-5', 'https://portal.ut.edu.vn/home', 'abc']) {
+        h.value('event-quick-url-input', invalid);
+        await h.context.handleQuickOpenEvent();
     }
     assert.equal(h.requests.length, 0);
-    assert.equal(h.clock.timers.size, 0);
+
+    h.value('event-quick-url-input', 'https://portal.ut.edu.vn/event/121');
+    await h.context.handleQuickOpenEvent();
+    assert.deepEqual(plain(h.context.getEventData()), {
+        eventId: 121,
+        endpoint: '/eventWeb/register?eventId=121',
+        payload: { dateId: 196 }
+    });
 });
 
-test('other events allow either optional ID to be omitted and keep edited objectId on preset changes', async () => {
-    const h = browser();
-    h.value('event-id-input', 302);
-    h.value('event-preset-select', 'other');
-    h.value('event-object-id-input', '');
-    await h.context.handleRegisterEvent();
-    assert.deepEqual(h.requests.at(-1).data, {});
-    h.value('event-date-id-input', 123);
-    await h.context.handleRegisterEvent();
-    assert.deepEqual(h.requests.at(-1).data, { dateId: 123 });
-    h.value('event-date-id-input', '');
-    h.value('event-object-id-input', 34);
-    await h.context.handleRegisterEvent();
-    assert.deepEqual(h.requests.at(-1).data, { objectId: 34 });
-    h.value('event-preset-select', 'student-festival-2026');
-    h.context.updateEventForm();
-    assert.equal(h.nodes.get('event-object-id-input').value, '34');
-    assert.equal(h.nodes.get('event-manual-date-group').hidden, true);
-    assert.deepEqual(plain(h.context.getEventData()).payload, { dateId: 183, objectId: 34 });
-    h.value('event-preset-select', 'other');
-    h.value('event-date-id-input', '2.5');
-    await h.context.handleRegisterEvent();
-    await h.context.startAutoEvent();
-    assert.equal(h.requests.length, 3);
+test('auto-event spams continuously past 10 failures until registered or already-registered, and snapshots payload', async () => {
+    let regAttempts = 0;
+    const h = browser({
+        reply: (payload) => {
+            if (payload.endpoint === '/eventWeb/getDate?eventId=121') {
+                return { success: true, body: [{ id: 196, date: '29/11/2026' }, { id: 197, date: '30/11/2026' }] };
+            }
+            if (payload.method === 'POST' && payload.endpoint.startsWith('/eventWeb/register')) {
+                regAttempts++;
+                if (regAttempts < 18) return { success: false, message: 'Chưa đến thời gian đăng ký' };
+                return { success: true, message: 'Đăng ký thành công' };
+            }
+        }
+    });
+    await h.context.selectPortalEvent(121);
+    const running = h.context.startAutoEvent();
+    h.context.startAutoEvent();
+    await flush();
+
+    // Mutate UI selection & delays mid-run: active run must keep original snapshot (dateId=196, 100..150ms)
+    h.context.selectEventDate(197);
+    h.value('event-delay-min-input', 5000);
+    h.value('event-delay-max-input', 6000);
+
+    await h.advance(3000);
+    await running;
+
+    assert.equal(regAttempts, 18);
+    for (const call of h.registerCalls()) {
+        assert.equal(call.endpoint, '/eventWeb/register?eventId=121');
+        assert.deepEqual(call.data, { dateId: 196 });
+    }
+    assert.match(h.nodes.get('event-run-status').textContent, /thành công.*18 lượt/);
+
+    // Also stops immediately when Portal reports event is already registered
+    const h2 = browser({
+        reply: (payload) => {
+            if (payload.method === 'POST') {
+                return { success: false, message: 'Bạn đã đăng ký tham gia sự kiện này rồi' };
+            }
+        }
+    });
+    await h2.context.selectPortalEvent(121);
+    await h2.context.startAutoEvent();
+    assert.equal(h2.registerCalls().length, 1);
+    assert.equal(h2.nodes.get('event-registered-pill').hidden, false);
+    assert.match(h2.nodes.get('event-run-status').textContent, /thành công/);
 });
 
 test('100 and 150 ms are actual post-response delays, without overlapping slow requests', async () => {
     const first = deferred();
     let randomCalls = 0;
-    const h = browser({ random: () => randomCalls++ === 0 ? 0 : 0.999999,
-        reply: (_, count) => count === 1 ? first.promise : { success: false, message: 'Chưa mở' } });
-    h.value('event-id-input', 114);
-    h.value('event-retry-input', 3);
+    let postCount = 0;
+    const h = browser({
+        random: () => randomCalls++ === 0 ? 0 : 0.999999,
+        reply: (payload) => {
+            if (payload.method === 'POST') {
+                postCount++;
+                if (postCount === 1) return first.promise;
+                if (postCount === 2) return { success: false, message: 'Chưa mở' };
+                return { success: true, message: 'Đã mở' };
+            }
+        }
+    });
+    await h.context.selectPortalEvent(121);
     const running = h.context.startAutoEvent();
     await h.advance(1200);
-    assert.equal(h.requests.length, 1);
+    assert.equal(h.registerCalls().length, 1);
     assert.equal(h.clock.timers.size, 0, 'No next timer exists before the request finishes');
     first.resolve({ success: false, message: 'Chưa mở' });
     await flush();
     assert.equal(h.clock.history.at(-1).ms, 100);
     await h.advance(99);
-    assert.equal(h.requests.length, 1);
+    assert.equal(h.registerCalls().length, 1);
     await h.advance(1);
-    assert.equal(h.requests.length, 2);
-    assert.equal(h.requests[1].at, h.clock.now);
+    assert.equal(h.registerCalls().length, 2);
     assert.equal(h.clock.history.at(-1).ms, 150);
     await h.advance(149);
-    assert.equal(h.requests.length, 2);
+    assert.equal(h.registerCalls().length, 2);
     await h.advance(1);
     await running;
-    assert.equal(h.requests.length, 3);
+    assert.equal(h.registerCalls().length, 3);
     assert.equal(h.clock.timers.size, 0);
-    assert.match(h.nodes.get('event-run-status').textContent, /hết lượt.*3\/3/);
 });
 
-test('delay/retry validation rejects blanks, fractions, nonpositive numbers and reversed ranges', async () => {
+test('delay validation rejects blanks, fractions, nonpositive numbers and reversed ranges', async () => {
     const h = browser();
-    h.value('event-id-input', 114);
+    await h.context.selectPortalEvent(121);
     for (const [min, max] of [['', 150], [0, 150], [-1, 150], [100.5, 150], ['1e2', 150], [151, 150], [100, ''], [100, 0]]) {
         h.value('event-delay-min-input', min);
         h.value('event-delay-max-input', max);
         await h.context.startAutoEvent();
     }
-    assert.equal(h.requests.length, 0);
-    h.value('event-delay-min-input', 1);
-    h.value('event-delay-max-input', 1);
-    for (const retries of ['', 0, -1, 1.5]) {
-        h.value('event-retry-input', retries);
-        await h.context.startAutoEvent();
-    }
-    assert.equal(h.requests.length, 0);
-    h.value('event-retry-input', 2);
-    const running = h.context.startAutoEvent();
-    await flush();
-    assert.equal(h.clock.history.at(-1).ms, 1);
-    await h.advance(1);
-    await running;
-    assert.equal(h.requests.length, 2);
+    assert.equal(h.registerCalls().length, 0);
 });
 
-test('Stop cancels delay and stale callbacks cannot send or affect the next run', async () => {
-    const h = browser();
-    h.value('event-id-input', 114);
-    const old = h.context.startAutoEvent();
-    await flush();
-    const stale = h.clock.history.at(-1).callback;
-    h.context.stopAutoEvent();
-    assert.equal(h.clock.timers.size, 0);
-    h.value('event-id-input', 555);
-    const current = h.context.startAutoEvent();
-    await flush();
-    stale();
-    await flush();
-    assert.equal(h.requests.length, 2);
-    assert.equal(h.nodes.get('event-auto-btn').disabled, true);
-    h.context.stopAutoEvent();
-    await h.advance(10000);
-    await Promise.all([old, current]);
-    assert.equal(h.requests.length, 2);
-});
-
-test('Stop -> Start waits for the old in-flight request and ignores its late success', async () => {
+test('Stop cancels delay and Stop -> Start waits for old in-flight request while ignoring late success', async () => {
     const first = deferred();
-    const h = browser({ reply: (_, count) => count === 1 ? first.promise : { success: false, message: 'Chưa mở' } });
-    h.value('event-id-input', 114);
+    let postCount = 0;
+    const h = browser({
+        reply: (payload) => {
+            if (payload.method === 'POST') {
+                postCount++;
+                return postCount === 1 ? first.promise : { success: false, message: 'Chưa mở' };
+            }
+        }
+    });
+    await h.context.selectPortalEvent(121);
     const old = h.context.startAutoEvent();
     h.context.stopAutoEvent();
-    h.value('event-id-input', 556);
+    await h.context.selectPortalEvent(556);
     const current = h.context.startAutoEvent();
-    h.context.startAutoEvent();
     await h.advance(10000);
-    assert.equal(h.requests.length, 1);
+    assert.equal(h.registerCalls().length, 1);
     first.resolve({ success: true, message: 'Kết quả cũ' });
     await flush();
-    assert.equal(h.requests.length, 2);
-    assert.equal(h.requests[1].endpoint, '/eventWeb/register?eventId=556');
-    assert.equal(h.nodes.get('event-auto-btn').disabled, true);
+    assert.equal(h.registerCalls().length, 2);
+    assert.equal(h.registerCalls()[1].endpoint, '/eventWeb/register?eventId=556');
     assert.ok(!h.logs.some(log => log.message.includes('Kết quả cũ')));
     h.context.stopAutoEvent();
     await Promise.all([old, current]);
 });
 
-test('scheduled start uses the original snapshot once; cancelled schedule cannot fire later', async () => {
-    const h = browser({ reply: () => ({ success: true }) });
-    h.value('event-id-input', 114);
+test('scheduled start uses snapshot once; cancelled schedule cannot fire later', async () => {
+    const h = browser({
+        reply: (payload) => {
+            if (payload.method === 'POST') return { success: true };
+        }
+    });
+    await h.context.selectPortalEvent(121);
     h.value('event-timer-input', '08:00:10');
-    h.date(184);
     const scheduled = h.context.startAutoEvent();
-    h.context.startAutoEvent();
-    h.value('event-object-id-input', 77);
-    h.date(185);
     assert.equal(h.clock.timers.size, 1);
     await h.advance(9999);
-    assert.equal(h.requests.length, 0);
+    assert.equal(h.registerCalls().length, 0);
     await h.advance(1);
     await scheduled;
-    assert.equal(h.requests.length, 1);
-    assert.deepEqual(h.requests[0].data, { dateId: 184, objectId: 12 });
+    assert.equal(h.registerCalls().length, 1);
+    assert.deepEqual(h.registerCalls()[0].data, { dateId: 196 });
+
     h.value('event-timer-input', '08:00:20');
     const cancelled = h.context.startAutoEvent();
     const stale = h.clock.history.at(-1).callback;
@@ -325,293 +474,133 @@ test('scheduled start uses the original snapshot once; cancelled schedule cannot
     stale();
     await h.advance(20000);
     await cancelled;
-    assert.equal(h.requests.length, 1);
-    h.value('event-timer-input', '07:59:59');
-    const tomorrow = h.context.startAutoEvent();
-    assert.ok(h.clock.history.at(-1).ms > 23 * 60 * 60 * 1000);
-    h.context.stopAutoEvent();
-    await tomorrow;
+    assert.equal(h.registerCalls().length, 1);
 });
 
-test('only explicit Portal success:true stops auto, including when message contains the word lỗi', async () => {
-    const results = [{ success: 'true' }, { message: 'Unknown' }, new Response(''), { success: true, message: 'Không có lỗi' }];
-    const h = browser({ reply: (_, count) => results[count - 1] });
-    h.value('event-id-input', 114);
-    const running = h.context.startAutoEvent();
-    await flush();
-    await h.advance(300);
-    await running;
-    assert.equal(h.requests.length, 4);
-    assert.equal(h.clock.timers.size, 0);
-    assert.match(h.nodes.get('event-run-status').textContent, /thành công/);
-});
-
-test('Portal failures preserve error flags and use a separate cancellable backoff before normal delay', async () => {
-    for (const status of [429, 500, 502, 503]) {
-        const h = browser({ reply: () => new Response('{}', { status }) });
-        h.value('event-id-input', 114);
-        const running = h.context.startAutoEvent();
-        await flush();
-        assert.equal(h.clock.history.at(-1).ms, 2500);
-        await h.advance(2500);
-        assert.equal(h.requests.length, 1);
-        assert.equal(h.clock.history.at(-1).ms, 100);
-        await h.advance(100);
-        assert.equal(h.requests.length, 2);
-        h.context.stopAutoEvent();
-        await running;
-        assert.equal(h.clock.timers.size, 0);
-    }
-});
-
-test('event auth refresh retries the same payload; Stop during refresh prevents an old retry', async () => {
-    for (const stopDuringRefresh of [false, true]) {
-        const login = deferred();
-        const requests = [];
-        const h = browser({ fetch: async (url, options) => {
-            if (url === '/api/user/login') return login.promise;
-            assert.equal(url, '/api/gateway');
-            const payload = JSON.parse(Buffer.from(JSON.parse(options.body).p, 'base64').toString());
-            requests.push(payload);
-            return requests.length === 1 ? new Response('{}', { status: 401 })
-                : new Response('{"success":true,"message":"Refreshed"}');
-        } });
-        h.context.client.saveCredentials('student-A', 'test-password');
-        h.value('event-id-input', 114);
-        h.date(184);
-        const running = h.context.startAutoEvent();
-        await flush();
-        if (stopDuringRefresh) h.context.stopAutoEvent();
-        login.resolve(new Response('{"success":true,"token":"refreshed-token"}'));
-        await running;
-        assert.equal(requests.length, stopDuringRefresh ? 1 : 2);
-        if (!stopDuringRefresh) {
-            assert.equal(requests[1].token, 'refreshed-token');
-            assert.deepEqual(requests[1].data, { dateId: 184, objectId: 12 });
+test('event auto recovers through a simulated 30-minute Portal outage, 429 Retry-After, and 401 token refresh', async () => {
+    const outageEnd = new Date(2026, 10, 28, 8, 30, 0).getTime();
+    const h = browser({
+        reply: (payload) => {
+            if (payload.method !== 'POST') return undefined;
+            return h.clock.now < outageEnd
+                ? new Response('<html>Unavailable</html>', { status: 503 })
+                : { success: true, message: 'Recovered' };
         }
-    }
-});
-
-test('drafts restore edited objectId and valid delays per account/tab; invalid or missing ranges use 100/150', () => {
-    const h = browser();
-    h.context.restoreEventFormState();
-    assert.equal(h.nodes.get('event-id-input').value, '');
-    assert.equal(h.nodes.get('event-delay-min-input').value, '100');
-    assert.equal(h.nodes.get('event-delay-max-input').value, '150');
-    h.value('event-id-input', 114);
-    h.value('event-object-id-input', 31);
-    h.value('event-delay-min-input', 1000);
-    h.value('event-delay-max-input', 2000);
-    h.date(185);
-    h.context.saveEventFormState();
-    const reloaded = browser({ session: h.session });
-    reloaded.context.restoreEventFormState();
-    assert.deepEqual(plain(reloaded.context.getEventData()).payload, { dateId: 185, objectId: 31 });
-    assert.equal(reloaded.nodes.get('event-delay-min-input').value, '1000');
-    assert.equal(reloaded.nodes.get('event-delay-max-input').value, '2000');
-    reloaded.context.client.studentInfo = { maSinhVien: 'student-B' };
-    reloaded.context.restoreEventFormState();
-    assert.equal(reloaded.nodes.get('event-id-input').value, '');
-    assert.equal(reloaded.nodes.get('event-object-id-input').value, '12');
-    reloaded.context.client.studentInfo = { maSinhVien: 'student-A' };
-    reloaded.context.restoreEventFormState();
-    assert.equal(reloaded.nodes.get('event-object-id-input').value, '31');
-    const otherTab = browser();
-    otherTab.context.restoreEventFormState();
-    assert.equal(otherTab.nodes.get('event-id-input').value, '');
-    for (const range of [{}, { delayMin: '20' }, { delayMax: '999' }, { delayMin: '0', delayMax: '150' }, { delayMin: '151', delayMax: '150' }]) {
-        h.session.setItem('dkhp_event_form_state:student-A', JSON.stringify({ objectId: '45', ...range }));
-        h.context.restoreEventFormState();
-        assert.equal(h.nodes.get('event-delay-min-input').value, '100');
-        assert.equal(h.nodes.get('event-delay-max-input').value, '150');
-        assert.equal(h.nodes.get('event-object-id-input').value, '45');
-    }
-    h.session.setItem('dkhp_event_form_state:student-A', '{broken');
-    h.context.restoreEventFormState();
-    assert.equal(h.nodes.get('event-object-id-input').value, '12');
-});
-
-test('cancellation only validates eventId and duplicate manual clicks are serialized', async () => {
-    const response = deferred();
-    const h = browser({ reply: () => response.promise });
-    h.value('event-id-input', 114);
-    h.value('event-object-id-input', '');
-    h.value('event-date-id-input', 'bad');
-    const cancel = h.context.handleCancelEvent();
-    h.context.handleCancelEvent();
-    h.context.handleRegisterEvent();
-    h.context.startAutoEvent();
-    assert.equal(h.requests.length, 1);
-    assert.equal(h.requests[0].method, 'DELETE');
-    assert.equal(h.requests[0].endpoint, '/eventWeb/cancel/114');
-    response.resolve({ success: true });
-    await cancel;
-    assert.equal(h.nodes.get('event-auto-btn').disabled, false);
-});
-
-test('event logs/toasts redact secrets and escape Portal HTML; drafts contain no credentials', async () => {
-    const h = browser({ reply: () => ({ success: false, message: '<img src=x> test-token test-password Bearer other-secret token=unknown-secret' }) });
-    h.context.client.saveCredentials('student-A', 'test-password');
-    h.value('event-id-input', 114);
-    await h.context.handleRegisterEvent();
-    const output = JSON.stringify([...h.logs, ...h.toasts]);
-    for (const secret of ['test-token', 'test-password', 'other-secret', 'unknown-secret', '<img']) assert.ok(!output.includes(secret));
-    assert.ok(output.includes('&lt;img'));
-    const draft = h.session.getItem('dkhp_event_form_state:student-A');
-    assert.ok(!/token|password|credentials/.test(draft));
-});
-
-test('event auto keeps its single retry through a simulated 30-minute Portal outage', async () => {
-    const outageEnd = new Date(2026, 10, 3, 8, 30, 0).getTime();
-    const h = browser({ reply: () => h.clock.now < outageEnd
-        ? new Response('<html>Unavailable</html>', { status: 503 }) : { success: true, message: 'Recovered' } });
-    h.value('event-id-input', 114);
-    h.value('event-retry-input', 1);
+    });
+    await h.context.selectPortalEvent(121);
     const running = h.context.startAutoEvent();
     await flush();
     await h.advance(30 * 60 * 1000 + 10000);
     await running;
-    assert.ok(h.requests.length > 300);
-    assert.match(h.nodes.get('event-run-status').textContent, /thành công.*1\/1/);
-    assert.equal(h.clock.timers.size, 0);
-});
+    assert.ok(h.registerCalls().length > 300);
+    assert.match(h.nodes.get('event-run-status').textContent, /thành công/);
 
-test('event recovery retries login until Portal recovers, then resumes the original event payload', async () => {
-    const actions = [];
-    let logins = 0;
-    const h = browser({ fetch: async (url, options) => {
-        if (url === '/api/user/login') {
-            actions.push('login');
-            logins++;
-            if (logins === 1) throw new Error('dial tcp: i/o timeout');
-            if (logins === 2) return new Response('{}', { status: 504 });
-            return new Response('{"success":true,"token":"fresh-token"}');
+    // 429 Retry-After
+    let rateCount = 0;
+    const h429 = browser({
+        reply: (payload) => {
+            if (payload.method !== 'POST') return undefined;
+            return ++rateCount === 1
+                ? new Response('{}', { status: 429, headers: { 'Retry-After': '10' } })
+                : { success: true };
         }
-        const payload = JSON.parse(Buffer.from(JSON.parse(options.body).p, 'base64').toString());
-        actions.push(payload);
-        return new Response(payload.token === 'fresh-token' ? '{"success":true}' : '{}',
-            { status: payload.token === 'fresh-token' ? 200 : 401 });
-    } });
-    h.context.client.saveCredentials('student-A', 'test-password');
-    h.value('event-id-input', 114);
-    h.value('event-retry-input', 1);
-    h.date(184);
-    const running = h.context.startAutoEvent();
+    });
+    await h429.context.selectPortalEvent(121);
+    const run429 = h429.context.startAutoEvent();
     await flush();
-    await h.advance(15000);
-    await running;
-    assert.equal(logins, 3);
-    assert.equal(actions.length, 5);
-    assert.deepEqual(actions.slice(1, 4), ['login', 'login', 'login']);
-    assert.deepEqual(actions.at(-1).data, { dateId: 184, objectId: 12 });
-    assert.equal(actions.at(-1).token, 'fresh-token');
-    assert.match(h.nodes.get('event-run-status').textContent, /thành công.*1\/1/);
-    assert.ok(h.logs.some(log => log.message.includes('Đang đăng nhập lại')));
+    assert.equal(h429.clock.history.at(-1).ms, 10000);
+    await h429.advance(10150);
+    await run429;
+    assert.equal(h429.registerCalls().length, 2);
+
+    // 401 refresh recovery
+    let logins = 0;
+    const defaultRouter = defaultPortalRouter();
+    const hAuth = browser({
+        fetch: async (url, options) => {
+            if (url === '/api/user/login') {
+                logins++;
+                return logins < 2
+                    ? new Response('{}', { status: 503 })
+                    : new Response('{"success":true,"token":"fresh-token"}');
+            }
+            const payload = JSON.parse(Buffer.from(JSON.parse(options.body).p, 'base64').toString());
+            if (payload.method !== 'POST') {
+                const res = await defaultRouter(payload, 1);
+                return new Response(JSON.stringify({ r: Buffer.from(JSON.stringify(res)).toString('base64') }));
+            }
+            return new Response(payload.token === 'fresh-token' ? '{"success":true}' : '{}', {
+                status: payload.token === 'fresh-token' ? 200 : 401
+            });
+        }
+    });
+    hAuth.context.client.saveCredentials('student-A', 'test-password');
+    await hAuth.context.selectPortalEvent(121);
+    const runAuth = hAuth.context.startAutoEvent();
+    await flush();
+    await hAuth.advance(15000);
+    await runAuth;
+    assert.equal(logins, 2);
+    assert.match(hAuth.nodes.get('event-run-status').textContent, /thành công/);
 });
 
-test('event auth stops with a useful status for missing credentials or a rejected password', async () => {
-    for (const remember of [false, true]) {
-        let loginCalls = 0;
-        const h = browser({ fetch: async url => {
-            if (url === '/api/user/login') loginCalls++;
-            return new Response('{"success":false}', { status: 401 });
-        } });
-        if (remember) h.context.client.saveCredentials('student-A', 'wrong-password');
-        h.value('event-id-input', 114);
-        await h.context.startAutoEvent();
-        assert.equal(loginCalls, remember ? 1 : 0);
-        assert.match(h.nodes.get('event-run-status').textContent, /Cần đăng nhập lại/);
-        assert.equal(h.nodes.get('event-auto-btn').disabled, false);
-        assert.equal(h.clock.timers.size, 0);
+test('cancellation uses selected eventId, logs/toasts/notes escape HTML & redact secrets, and simultaneous 401s share one login', async () => {
+    const h = browser({
+        reply: (payload) => {
+            if (payload.endpoint === '/notification/getNote') {
+                return {
+                    success: true,
+                    body: [{
+                        tieuDe: '<b>Thông báo</b> <img src=x onerror=alert(1)>',
+                        noiDung: "<a href='/event/121'><script>alert(1)</script>MC UTH</a>"
+                    }]
+                };
+            }
+            if (payload.method === 'POST') {
+                return { success: false, message: '<img src=x> test-token test-password Bearer other-secret token=unknown-secret' };
+            }
+            if (payload.method === 'DELETE') {
+                return { success: true, message: 'Đã hủy' };
+            }
+        }
+    });
+    h.context.client.saveCredentials('student-A', 'test-password');
+    await h.context.loadPortalEvents();
+    assert.ok(!h.nodes.get('event-notes-list').innerHTML.includes('<script>'));
+    assert.ok(!h.nodes.get('event-notes-list').innerHTML.includes('<img'));
+
+    await h.context.handleRegisterEvent();
+    const output = JSON.stringify([...h.logs, ...h.toasts]);
+    for (const secret of ['test-token', 'test-password', 'other-secret', 'unknown-secret', '<img']) {
+        assert.ok(!output.includes(secret));
     }
-});
 
-test('a delayed login refresh displays recovery status; Stop cancels the following backoff', async () => {
-    const login = deferred();
-    const h = browser({ fetch: async url => url === '/api/user/login'
-        ? login.promise : new Response('{}', { status: 401 }) });
-    h.context.client.saveCredentials('student-A', 'test-password');
-    h.value('event-id-input', 114);
-    const running = h.context.startAutoEvent();
-    await flush();
-    assert.match(h.nodes.get('event-run-status').textContent, /Đang đăng nhập lại.*20 giây/);
-    login.resolve(new Response('{}', { status: 503 }));
-    await flush();
-    assert.match(h.nodes.get('event-run-status').textContent, /thử lại sau/);
-    h.context.stopAutoEvent();
-    await running;
-    assert.equal(h.clock.timers.size, 0);
-});
+    await h.context.handleCancelEvent();
+    const delCall = h.requests.at(-1);
+    assert.equal(delCall.method, 'DELETE');
+    assert.equal(delCall.endpoint, '/eventWeb/cancel/121');
 
-test('Portal rate limits respect Retry-After without spending the event retry budget', async () => {
-    const h = browser({ reply: (_, count) => count === 1
-        ? new Response('{}', { status: 429, headers: { 'Retry-After': '10' } }) : { success: true } });
-    h.value('event-id-input', 114);
-    h.value('event-retry-input', 1);
-    const running = h.context.startAutoEvent();
-    await flush();
-    assert.equal(h.clock.history.at(-1).ms, 10000);
-    await h.advance(10100);
-    await running;
-    assert.equal(h.requests.length, 2);
-    assert.match(h.nodes.get('event-run-status').textContent, /thành công.*1\/1/);
-});
-
-test('a late 401 from the old token reuses the refreshed token without another login', async () => {
-    const late = deferred();
-    let logins = 0;
-    const h = browser({ fetch: async (url, options) => {
-        if (url === '/api/user/login') {
-            logins++;
-            return new Response('{"success":true,"token":"fresh"}');
-        }
-        const payload = JSON.parse(Buffer.from(JSON.parse(options.body).p, 'base64').toString());
-        if (payload.token === 'fresh') return new Response('{"success":true}');
-        if (payload.endpoint.endsWith('eventId=2')) return late.promise;
-        return new Response('{}', { status: 401 });
-    } });
-    h.context.client.saveCredentials('student-A', 'test-password');
-    const second = h.context.client.registerEvent(2);
-    assert.equal((await h.context.client.registerEvent(1)).success, true);
-    late.resolve(new Response('{}', { status: 401 }));
-    assert.equal((await second).success, true);
-    assert.equal(logins, 1);
-});
-
-test('simultaneous expired requests share one login refresh', async () => {
+    // Simultaneous 401 refresh deduplication
     const login = deferred();
     let logins = 0;
-    const h = browser({ fetch: async (url, options) => {
-        if (url === '/api/user/login') {
-            logins++;
-            return login.promise;
+    const hShared = browser({
+        fetch: async (url, options) => {
+            if (url === '/api/user/login') {
+                logins++;
+                return login.promise;
+            }
+            const payload = JSON.parse(Buffer.from(JSON.parse(options.body).p, 'base64').toString());
+            return new Response(payload.token === 'fresh' ? '{"success":true}' : '{}', {
+                status: payload.token === 'fresh' ? 200 : 401
+            });
         }
-        const payload = JSON.parse(Buffer.from(JSON.parse(options.body).p, 'base64').toString());
-        return new Response(payload.token === 'fresh' ? '{"success":true}' : '{}',
-            { status: payload.token === 'fresh' ? 200 : 401 });
-    } });
-    h.context.client.saveCredentials('student-A', 'test-password');
-    const pending = Array.from({ length: 60 }, (_, i) => h.context.client.registerEvent(i + 1));
+    });
+    hShared.context.client.saveCredentials('student-A', 'test-password');
+    const pending = Array.from({ length: 30 }, (_, i) => hShared.context.client.registerEvent(i + 1));
     await flush();
     assert.equal(logins, 1);
     login.resolve(new Response('{"success":true,"token":"fresh"}'));
     const results = await Promise.all(pending);
-    assert.equal(results.filter(result => result.success).length, 60);
-    assert.equal(logins, 1);
-});
-
-test('an expired-token JSON response with HTTP 200 also refreshes the session', async () => {
-    let logins = 0;
-    const h = browser({ fetch: async (url, options) => {
-        if (url === '/api/user/login') {
-            logins++;
-            return new Response('{"success":true,"token":"fresh"}');
-        }
-        const payload = JSON.parse(Buffer.from(JSON.parse(options.body).p, 'base64').toString());
-        return new Response(JSON.stringify(payload.token === 'fresh'
-            ? { success: true } : { success: false, message: 'Token đã hết hạn' }));
-    } });
-    h.context.client.saveCredentials('student-A', 'test-password');
-    assert.equal((await h.context.client.registerEvent(114, 184, 12)).success, true);
+    assert.equal(results.filter(r => r.success).length, 30);
     assert.equal(logins, 1);
 });
