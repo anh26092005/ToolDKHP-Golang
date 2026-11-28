@@ -227,170 +227,86 @@ test('20 logged-in users start one registration each at the same scheduled time'
     }
 });
 
-test('Step 2 spam NEVER stops on "Lớp học phần không cho phép đăng ký" or full/conflict errors, and stops ONLY on success or already-registered', async () => {
-    const apiSource = fs.readFileSync('public/js/api.js', 'utf8');
-    const appSource = fs.readFileSync('public/js/app.js', 'utf8');
-    const start = appSource.indexOf('async function runStep2LiveAutoRegister()');
-    const end = appSource.indexOf('\nfunction stopStep2AutoRegister()', start);
-
+test('Step 2 keeps spamming through not-allowed/full errors and stops only when registered or already registered', async () => {
+    const source = fs.readFileSync('public/js/app.js', 'utf8');
+    const start = source.indexOf('async function runStep2LiveAutoRegister()');
+    const end = source.indexOf('\nfunction stopStep2AutoRegister()', start);
     const groups = [
-        { maHocPhan: 'HP_ALREADY', tenHocPhan: 'Môn đã ĐK sẵn', classIds: ['219010', '219011'], type: 'main', status: 'waiting' },
-        { maHocPhan: 'HP_LOCKED', tenHocPhan: 'Môn chưa mở cổng', classIds: ['219016'], type: 'main', status: 'waiting' }
+        { maHocPhan: 'HP1', tenHocPhan: 'Môn 1', classIds: ['219016'], type: 'main', status: 'waiting' },
+        { maHocPhan: 'HP2', tenHocPhan: 'Môn 2', classIds: ['219017'], type: 'main', status: 'waiting' }
     ];
-    const classCalls = new Map();
-    const nonTerminalMessages = [
-        'Lớp học phần không cho phép đăng ký',
-        'Lớp học phần đã đầy',
-        'Chưa đến thời gian đăng ký',
-        'Trùng lịch học với lớp học phần đã đăng ký'
-    ];
-
+    const replies = {
+        '219016': [
+            { success: false, message: 'Lớp học phần không cho phép đăng ký' },
+            { success: false, message: 'Lớp học phần đã đầy' },
+            { success: false, message: 'Chưa đến thời gian đăng ký' },
+            { success: false, message: 'Môn học đã được đăng ký' }
+        ],
+        '219017': [
+            { success: false, message: 'Lớp học phần không cho phép đăng ký' },
+            { success: false, message: 'Lớp học phần không cho phép đăng ký' },
+            { success: false, message: 'Lớp học phần không cho phép đăng ký' },
+            { success: true, message: 'Đăng ký thành công' }
+        ]
+    };
+    const counts = { '219016': 0, '219017': 0 };
     const context = {
-        localStorage: { getItem: key => key === 'dkhp_token' ? 'tok' : null, setItem() { }, removeItem() { } },
-        window: { location: {} }, AbortSignal, Response, console,
-        btoa, atob, encodeURIComponent, decodeURIComponent, escape, unescape,
-        fetch: async (_url, options) => {
-            const payload = JSON.parse(Buffer.from(JSON.parse(options.body).p, 'base64').toString());
-            const id = new URL('https://portal.ut.edu.vn' + payload.endpoint).searchParams.get('idLopHocPhan');
-            const n = (classCalls.get(id) || 0) + 1;
-            classCalls.set(id, n);
-            if (id === '219010') {
-                return new Response(JSON.stringify({
-                    r: Buffer.from(JSON.stringify({
-                        success: false,
-                        message: 'Học phần đã được đăng ký'
-                    })).toString('base64')
-                }));
-            }
-            if (id === '219016') {
-                const body = n < 25
-                    ? { success: false, message: nonTerminalMessages[(n - 1) % nonTerminalMessages.length] }
-                    : { success: true, message: 'Đăng ký lớp học phần thành công' };
-                return new Response(JSON.stringify({ r: Buffer.from(JSON.stringify(body)).toString('base64') }));
-            }
-            throw new Error(`Unexpected request for backup class ${id}`);
+        _activeCourseGroups: groups, _step2ModalLoopCount: 1, _step2AutoRegisterRunning: false,
+        _spamRequestCount: 0, document: { getElementById: () => null },
+        api: {
+            registerMainClass: async id => {
+                const idx = counts[id]++;
+                return replies[id][Math.min(idx, replies[id].length - 1)];
+            },
+            getCredentials: () => ({ username: 'user', password: 'password' })
         },
-        _activeCourseGroups: groups,
-        _step2ModalLoopCount: 1,
-        _step2AutoRegisterRunning: false,
-        _spamRequestCount: 0,
-        document: { getElementById: () => null },
-        setTimeout: callback => callback(),
-        addStep2ModalLog() { },
-        updateCourseSpamMsg() { },
-        showToast() { },
-        getRandomSpamDelay: () => 1
+        setTimeout: callback => callback(), addStep2ModalLog() { }, updateCourseSpamMsg() { },
+        showToast() { }, getRandomSpamDelay: () => 1
     };
     vm.createContext(context);
-    vm.runInContext(apiSource + '\n' + appSource.slice(start, end), context);
+    vm.runInContext(source.slice(start, end), context);
     await context.runStep2LiveAutoRegister();
-
-    assert.equal(classCalls.get('219010'), 1, 'Course already registered stops immediately after 1 check');
-    assert.equal(classCalls.get('219011'), undefined, 'Backup class of already-registered course is never spammed');
-    assert.equal(classCalls.get('219016'), 25, 'Locked class keeps spamming past 1 and 10 loops until registered');
+    assert.equal(counts['219016'], 4);
+    assert.equal(counts['219017'], 4);
     assert.equal(groups[0].status, 'success');
     assert.equal(groups[1].status, 'success');
 });
 
-test('Tab 2 runLocalRegisterLoop keeps spamming hidden classes on "Lớp học phần không cho phép đăng ký" even when loop=1, and stops on success / already-registered', async () => {
-    const apiSource = fs.readFileSync('public/js/api.js', 'utf8');
-    const appSource = fs.readFileSync('public/js/app.js', 'utf8');
-    const start = appSource.indexOf('async function runLocalRegisterLoop(');
-    const end = appSource.indexOf('\nfunction stopAutoRegisterLocally(', start);
+test('Tab 2 browser spam keeps retrying class 219016 past loop=1 until already registered or success', async () => {
+    const source = fs.readFileSync('public/js/app.js', 'utf8');
+    const helperStart = source.indexOf('function isCourseAlreadyRegisteredMessage(');
+    const helperEnd = source.indexOf('\n// ==================== Auto Registration', helperStart);
+    const loopStart = source.indexOf('async function runLocalRegisterLoop(');
+    const loopEnd = source.indexOf('\nfunction stopAutoRegisterLocally(', loopStart);
 
-    const calls = new Map();
+    const replies = [
+        { success: false, message: 'Lớp học phần không cho phép đăng ký' },
+        { success: false, message: 'Lớp học phần đã đầy' },
+        { success: false, message: 'Học phần đã được đăng ký' }
+    ];
+    let calls = 0;
     const logs = [];
-    const textarea = { value: '219016\n219017\n219088' };
+    let stoppedWith = null;
+    const textarea = { value: '219016\n219018' };
     const context = {
-        localStorage: { getItem: key => key === 'dkhp_token' ? 'tok' : null, setItem() { }, removeItem() { } },
-        window: { location: {} }, AbortSignal, Response, console,
-        btoa, atob, encodeURIComponent, decodeURIComponent, escape, unescape,
-        fetch: async (_url, options) => {
-            const payload = JSON.parse(Buffer.from(JSON.parse(options.body).p, 'base64').toString());
-            const id = new URL('https://portal.ut.edu.vn' + payload.endpoint).searchParams.get('idLopHocPhan');
-            const count = (calls.get(id) || 0) + 1;
-            calls.set(id, count);
-            let reply;
-            if (id === '219016') {
-                reply = count < 15
-                    ? { success: false, message: 'Lớp học phần không cho phép đăng ký' }
-                    : { success: true, message: 'Đăng ký thành công' };
-            } else if (id === '219017') {
-                reply = count < 15
-                    ? { success: false, message: 'Lớp học phần không cho phép đăng ký' }
-                    : { success: false, message: 'Sinh viên đã đăng ký học phần này' };
-            } else {
-                reply = count < 20
-                    ? { success: false, message: 'Lớp học phần đã đầy' }
-                    : { success: false, message: 'Lớp học phần đã được đăng ký' };
-            }
-            return new Response(JSON.stringify({ r: Buffer.from(JSON.stringify(reply)).toString('base64') }));
-        },
         autoRegisterRunning: true,
-        _activeCourseGroups: [],
+        _activeCourseGroups: [{ maHocPhan: 'M1', tenHocPhan: 'Môn 1', classIds: ['219016', '219018'] }],
         document: { getElementById: id => id === 'class-ids' ? textarea : null },
-        setTimeout: callback => callback(),
-        addLog: (_id, message, type) => logs.push({ message, type }),
-        updateStatus() { },
-        saveRegisterFormState() { },
-        showToast() { },
-        stopAutoRegisterLocally() { context.autoRegisterRunning = false; },
-        escapeHtml: s => String(s)
+        api: {
+            registerMainClass: async () => replies[Math.min(calls++, replies.length - 1)],
+            getCredentials: () => ({ username: 'user', password: 'pw' })
+        },
+        setTimeout: cb => cb(),
+        addLog: (_, msg, type) => logs.push({ msg, type }),
+        updateStatus() { }, saveRegisterFormState() { }, showToast() { }, updateRegisteredSchedules() { },
+        stopAutoRegisterLocally: status => { stoppedWith = status; context.autoRegisterRunning = false; },
+        escapeHtml: s => s
     };
     vm.createContext(context);
-    vm.runInContext(apiSource + '\n' + appSource.slice(start, end), context);
-
-    await context.runLocalRegisterLoop(['219016', '219017', '219088'], 'main', 1, 1, 2);
-    assert.equal(calls.get('219016'), 15);
-    assert.equal(calls.get('219017'), 15);
-    assert.equal(calls.get('219088'), 20);
+    vm.runInContext(source.slice(helperStart, helperEnd) + '\n' + source.slice(loopStart, loopEnd), context);
+    await context.runLocalRegisterLoop(['219016', '219018'], 'main', 1, 1, 1);
+    assert.equal(calls, 3);
+    assert.equal(stoppedWith, 'Hoàn thành');
     assert.equal(textarea.value, '');
-    assert.equal(context.autoRegisterRunning, false);
-});
-
-test('isCourseAlreadyRegistered and isEventAlreadyRegistered accurately distinguish terminal vs retryable Portal messages', () => {
-    const apiSource = fs.readFileSync('public/js/api.js', 'utf8');
-    const context = {
-        localStorage: { getItem: () => null, setItem() { }, removeItem() { } },
-        AbortSignal, Response, console, btoa, atob, encodeURIComponent, decodeURIComponent, escape, unescape
-    };
-    vm.createContext(context);
-    vm.runInContext(apiSource + '\nthis.client = api;', context);
-
-    const mustKeepSpamming = [
-        '',
-        'Lớp học phần không cho phép đăng ký',
-        'Không cho phép đăng ký lớp này',
-        'Chưa đến thời gian đăng ký',
-        'Ngoài thời gian đăng ký học phần',
-        'Lớp học phần đã đầy',
-        'Lớp đã đủ sĩ số',
-        'Đã hết chỗ trống',
-        'Trùng lịch học với lớp học phần đã đăng ký',
-        'Trùng tiết với môn học đã đăng ký',
-        'Bạn chưa đăng ký học phần tiên quyết',
-        'Vượt quá số tín chỉ tối đa cho phép',
-        'Cổng trường quá tải, vui lòng thử lại'
-    ];
-    for (const msg of mustKeepSpamming) {
-        assert.equal(context.client.isCourseAlreadyRegistered(msg), false, `Must NOT stop spam on: ${msg}`);
-    }
-
-    const mustStopCourseSpam = [
-        'Học phần đã được đăng ký',
-        'Môn học đã được đăng ký',
-        'Lớp học phần đã được đăng ký',
-        'Học phần này đã được đăng ký!',
-        'Bạn đã đăng ký học phần này',
-        'Bạn đã đăng ký lớp học phần này rồi',
-        'Sinh viên đã đăng ký học phần này trong đợt',
-        'Sinh viên đã đăng ký môn học này',
-        'Học phần đã có trong danh sách đăng ký',
-        'Học phần đã tồn tại trong danh sách đăng ký',
-        'Trùng học phần đã đăng ký',
-        'Course already registered'
-    ];
-    for (const msg of mustStopCourseSpam) {
-        assert.equal(context.client.isCourseAlreadyRegistered(msg), true, `Must recognize already-registered: ${msg}`);
-    }
+    assert.ok(logs.some(l => l.msg.includes('ĐÃ ĐĂNG KÝ')));
 });

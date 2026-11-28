@@ -70,11 +70,6 @@ test('gateway preserves method, query, body, token, UTF-8 and status', async () 
     assert.equal(call.options.headers.Authorization, 'Bearer payload-token');
     assert.deepEqual(JSON.parse(call.options.body), payload.data);
     assert.equal(JSON.parse(Buffer.from(res.body.r, 'base64').toString()).message, 'Lớp đã đầy');
-
-    const notePayload = { method: 'GET', endpoint: '/notification/getNote', token: 'payload-token' };
-    const noteRes = await request('/api/gateway', 'POST', { p: Buffer.from(JSON.stringify(notePayload)).toString('base64') });
-    assert.equal(noteRes.statusCode, 409);
-    assert.equal(call.url, 'https://portal.ut.edu.vn/api/v1/notification/getNote');
 });
 
 test('rejects malformed or escaping gateway requests and reports Portal failures', async () => {
@@ -90,4 +85,7 @@ test('rejects malformed or escaping gateway requests and reports Portal failures
     const res = await request('/api/gateway', 'POST', { p });
     assert.equal(res.statusCode, 502);
     assert.equal(JSON.parse(Buffer.from(res.body.r, 'base64').toString()).success, false);
+    const noteP = Buffer.from(JSON.stringify({ method: 'GET', endpoint: '/notification/getNote' })).toString('base64');
+    const noteRes = await request('/api/gateway', 'POST', { p: noteP });
+    assert.equal(noteRes.statusCode, 502);
 });

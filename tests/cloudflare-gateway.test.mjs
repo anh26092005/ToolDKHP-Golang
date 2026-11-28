@@ -24,6 +24,7 @@ test('gateway forwards allowed request and preserves UTF-8 response', async () =
         for (const endpoint of ['/dkhp/test?id=1', '/notification/getNote']) {
             const request = gatewayRequest({ method: 'GET', endpoint, token: 'example' });
             const response = await onRequest({ request, params: { path: ['gateway'] }, env: {} });
+            assert.equal(response.status, 200);
             const body = await response.json();
             assert.equal(JSON.parse(Buffer.from(body.r, 'base64').toString('utf8')).message, 'Đăng ký thành công');
         }

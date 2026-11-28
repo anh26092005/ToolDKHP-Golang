@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Tool ĐKHP - Đăng ký học phần tự động cho sinh viên ĐH GTVT TP.HCM">
     <title>Tool ĐKHP UTH - Đăng ký học phần tự động</title>
-    <link rel="stylesheet" href="/css/style.css?v=8.0">
+    <link rel="stylesheet" href="/css/style.css?v=7.9">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -136,6 +136,19 @@
 
             <!-- Main Content -->
             <main class="main-content">
+                <!-- Top Event Notification Banner (auto-shown when Portal has active events) -->
+                <div id="event-top-banner" class="event-top-banner" hidden>
+                    <div class="event-top-banner-body" onclick="openTopEventBanner()">
+                        <span class="event-top-banner-icon">🎉</span>
+                        <div class="event-top-banner-text">
+                            <strong id="event-top-banner-kicker">Đang có sự kiện mới chờ đăng ký</strong>
+                            <span id="event-top-banner-title"></span>
+                        </div>
+                        <span class="event-top-banner-cta">Đăng ký ngay →</span>
+                    </div>
+                    <button type="button" class="event-top-banner-close" onclick="dismissTopEventBanner()" aria-label="Đóng thông báo">×</button>
+                </div>
+
                 <!-- Tab Navigation -->
                 <nav class="tab-nav">
                     <button class="tab-btn active" data-tab="courses">📚 Check môn học</button>
@@ -145,7 +158,7 @@
                     <button class="tab-btn" data-tab="schedule">📅 Lịch học</button>
                     <button class="tab-btn" data-tab="registered">✅ Môn đã ĐK</button>
                     <button class="tab-btn" data-tab="improvement">🔄 Học phần cải thiện</button>
-                    <button class="tab-btn" data-tab="events">🎉 Sự kiện <span id="events-tab-badge" class="tab-event-badge" hidden>0</span></button>
+                    <button class="tab-btn" data-tab="events">🎉 Sự kiện <span id="events-tab-badge" class="events-tab-badge" hidden></span></button>
                 </nav>
 
                 <!-- Tab Contents -->
@@ -457,18 +470,16 @@
                                         title="Để trống nếu muốn chạy ngay lập tức">
                                 </div>
                                 <div class="form-group">
-                                    <label>Chế độ spam</label>
-                                    <input type="text" value="♾️ Liên tục đến khi ĐK được / môn đã ĐK" readonly
-                                        style="background:#f0fdf4;color:#15803d;font-weight:600;border-color:#86efac;cursor:default;">
-                                    <input type="hidden" id="register-loop" value="0">
+                                    <label>Số lượt thử (0 = đến khi thành công)</label>
+                                    <input type="number" id="register-loop" value="0" min="0">
                                 </div>
                                 <div class="form-group">
                                     <label>Delay Min (ms)</label>
-                                    <input type="number" id="register-delay" value="50" min="1" step="1">
+                                    <input type="number" id="register-delay" value="360" min="1" step="1">
                                 </div>
                                 <div class="form-group">
                                     <label>Delay Max (ms)</label>
-                                    <input type="number" id="register-delay-max" value="700" min="1" step="1">
+                                    <input type="number" id="register-delay-max" value="560" min="1" step="1">
                                 </div>
                             </div>
                             <div class="form-row">
@@ -733,173 +744,159 @@
                             </div>
                         </div>
                     </div>
-                    <!-- Tab 8: Sự kiện (Tự động đồng bộ từ Portal UTH) -->
+                    <!-- Tab 8: Sự kiện -->
                     <div id="tab-events" class="tab-content">
-                        <!-- Card 1: Thông báo / Sự kiện từ API getNote -->
-                        <div class="card uth-event-feed-card">
-                            <div class="uth-feed-header">
-                                <div class="uth-feed-title-group">
-                                    <div class="uth-section-heading">
-                                        <span class="uth-red-bar"></span>
-                                        <h2>Thông báo / sự kiện</h2>
-                                    </div>
-                                    <span class="uth-note-pill">Ghi chú, nhắc nhở</span>
-                                </div>
-                                <div class="uth-feed-actions">
-                                    <div class="uth-quick-open-box">
-                                        <input type="text" id="event-quick-url-input"
-                                            placeholder="Mở nhanh link/ID (VD: /event/121)"
-                                            aria-label="Link hoặc ID sự kiện">
-                                        <button type="button" id="event-quick-open-btn" class="btn btn-outline btn-sm"
-                                            onclick="handleQuickOpenEvent()">Mở</button>
-                                    </div>
-                                    <button type="button" id="event-refresh-notes-btn" class="btn btn-primary btn-sm uth-teal-btn"
-                                        onclick="loadPortalEvents({ force: true })">
-                                        🔄 Tải sự kiện mới
-                                    </button>
+                        <div class="tab-header event-tab-header">
+                            <div class="event-page-heading">
+                                <span class="event-heading-bar"></span>
+                                <div>
+                                    <h2>Thông báo / Sự kiện</h2>
+                                    <p class="event-subtitle">Tự động cập nhật sự kiện đang mở từ Portal UTH — chọn ngày và bấm đăng ký ngay.</p>
                                 </div>
                             </div>
-                            <p id="event-notes-status" class="event-help" aria-live="polite">
-                                Tự động quét thông báo sự kiện mới chờ đăng ký từ Portal UTH...
-                            </p>
-                            <div id="event-notes-list" class="uth-notes-list">
-                                <div class="uth-note-empty">Nhấn "Tải sự kiện mới" để lấy danh sách sự kiện đang mở từ Portal.</div>
+                            <button type="button" id="event-refresh-btn" class="btn btn-primary btn-sm event-refresh-btn" onclick="loadEventNotes(true)">
+                                🔄 Làm mới
+                            </button>
+                        </div>
+
+                        <!-- Danh sách sự kiện từ Portal -->
+                        <div class="card event-notes-card">
+                            <div class="event-section-head">
+                                <span class="event-pill-header">Ghi chú, nhắc nhở</span>
+                                <span id="event-notes-status" class="event-status-pill">Chưa tải</span>
+                            </div>
+                            <div id="event-notes-list" class="event-notes-list">
+                                <div class="event-empty-state">Nhấn <strong>Làm mới</strong> để tải danh sách sự kiện đang mở từ Portal.</div>
                             </div>
                         </div>
 
-                        <!-- Card 2: Chi tiết sự kiện & Đăng ký ngay như trên Portal -->
-                        <div id="event-detail-wrapper" class="card uth-event-detail-wrapper">
-                            <div id="event-detail-loading" class="uth-detail-loading" hidden>
-                                <div class="uth-spinner"></div>
-                                <p>Đang tải chi tiết sự kiện, ngày tham gia & đối tượng từ Portal...</p>
+                        <!-- Chi tiết sự kiện, Hẹn giờ & Săn vé (chỉ hiện khi ấn vào một sự kiện) -->
+                        <div id="event-workspace" hidden>
+                            <div class="event-workspace-nav">
+                                <button type="button" class="btn btn-sm btn-ghost event-back-btn" onclick="closeSelectedEvent()">
+                                    ← Ẩn chi tiết sự kiện
+                                </button>
                             </div>
 
-                            <div id="event-detail-empty" class="uth-detail-empty">
-                                <div class="uth-empty-icon">🎟️</div>
-                                <h3>Chưa có sự kiện nào đang được chọn</h3>
-                                <p>Hệ thống sẽ tự động hiển thị ngay khi Portal có sự kiện mới chờ đăng ký tại mục <strong>Ghi chú, nhắc nhở</strong> ở trên, hoặc bạn có thể nhấn vào link sự kiện tương ứng.</p>
-                            </div>
-
-                            <div id="event-detail-card" class="uth-event-detail-card" hidden>
-                                <!-- Banner + Trạng thái mở đăng ký -->
-                                <div id="event-banner-box" class="uth-event-banner-box" hidden>
-                                    <img id="event-banner-img" class="uth-event-banner-img" alt="Banner sự kiện">
+                            <!-- Chi tiết sự kiện & Đăng ký ngay -->
+                            <div id="event-detail-card" class="card event-detail-card">
+                                <div id="event-detail-empty" class="event-empty-state" hidden>
+                                    Chọn một sự kiện phía trên để xem thông tin chi tiết và bấm <strong>Đăng ký ngay</strong>.
                                 </div>
-                                <div id="event-status-banner" class="uth-status-banner">
-                                    <div class="uth-status-main">
-                                        <span id="event-open-pill" class="uth-open-pill">● Đang mở đăng ký</span>
-                                        <span id="event-registered-pill" class="uth-registered-pill" hidden>✅ Bạn đã đăng ký sự kiện này</span>
-                                    </div>
-                                    <div id="event-countdown-pill" class="uth-countdown-pill" hidden></div>
+                                <div id="event-detail-loading" class="event-empty-state" hidden>
+                                    ⏳ Đang tải thông tin sự kiện...
                                 </div>
-
-                                <!-- Nội dung chi tiết sự kiện -->
-                                <div class="uth-detail-body">
-                                    <div class="uth-detail-top-meta">
-                                        <span id="event-id-label" class="uth-event-tag">SỰ KIỆN</span>
-                                        <a id="event-portal-link" class="uth-portal-ext-link" href="https://portal.ut.edu.vn"
-                                            target="_blank" rel="noopener noreferrer">↗ Mở trang sự kiện Portal</a>
+                                <div id="event-detail-body" hidden>
+                                    <div id="event-detail-banner-wrap" class="event-detail-banner-wrap" hidden>
+                                        <img id="event-detail-banner" class="event-detail-banner" alt="Banner sự kiện">
                                     </div>
-                                    <h3 id="event-detail-title" class="uth-event-title">Tên sự kiện</h3>
-                                    <div id="event-detail-content" class="uth-event-description"></div>
 
-                                    <!-- Địa điểm & Thời gian đăng ký -->
-                                    <div id="event-meta-grid" class="uth-meta-grid" hidden>
-                                        <div id="event-location-box" class="uth-meta-item" hidden>
-                                            <span class="uth-meta-icon">📍</span>
+                                    <div class="event-status-bar-wrap">
+                                        <span id="event-detail-status" class="event-status-badge">Đang mở đăng ký</span>
+                                    </div>
+
+                                    <div class="event-detail-header">
+                                        <div class="event-kicker-label">SỰ KIỆN</div>
+                                        <h3 id="event-detail-title" class="event-detail-title"></h3>
+                                    </div>
+
+                                    <div id="event-detail-desc" class="event-detail-desc" hidden></div>
+
+                                    <div id="event-detail-meta" class="event-detail-meta" hidden>
+                                        <div id="event-detail-location-wrap" class="event-meta-item" hidden>
+                                            <div class="event-meta-icon">📍</div>
                                             <div>
-                                                <div class="uth-meta-label">ĐỊA ĐIỂM</div>
-                                                <div id="event-location-title" class="uth-meta-value"></div>
-                                                <div id="event-location-sub" class="uth-meta-sub"></div>
+                                                <span class="event-meta-label">ĐỊA ĐIỂM</span>
+                                                <strong id="event-detail-location" class="event-meta-value"></strong>
                                             </div>
                                         </div>
-                                        <div id="event-regtime-box" class="uth-meta-item" hidden>
-                                            <span class="uth-meta-icon">🕒</span>
+                                        <div id="event-detail-time-wrap" class="event-meta-item" hidden>
+                                            <div class="event-meta-icon">🕒</div>
                                             <div>
-                                                <div class="uth-meta-label">THỜI GIAN ĐĂNG KÝ</div>
-                                                <div id="event-regtime-start" class="uth-meta-value"></div>
-                                                <div id="event-regtime-end" class="uth-meta-value"></div>
+                                                <span class="event-meta-label">THỜI GIAN ĐĂNG KÝ</span>
+                                                <strong id="event-detail-time" class="event-meta-value"></strong>
                                             </div>
                                         </div>
                                     </div>
 
-                                    <!-- Chọn ngày tham gia (từ getDate?eventId=...) -->
-                                    <div id="event-dates-section" class="uth-selection-section" hidden>
-                                        <div class="uth-selection-heading">📅 Chọn ngày tham gia</div>
-                                        <div id="event-dates-list" class="uth-selection-grid"></div>
-                                    </div>
+                                    <fieldset id="event-dates-section" class="event-date-fieldset" hidden>
+                                        <legend>📅 Chọn ngày tham gia</legend>
+                                        <div id="event-date-options" class="event-date-grid"></div>
+                                    </fieldset>
 
-                                    <!-- Chọn đối tượng tham gia (từ getObject?eventId=... — tự ẩn nếu sự kiện không có object) -->
-                                    <div id="event-objects-section" class="uth-selection-section" hidden>
-                                        <div class="uth-selection-heading">👥 Chọn đối tượng tham gia</div>
-                                        <div id="event-objects-list" class="uth-selection-grid"></div>
-                                    </div>
+                                    <fieldset id="event-objects-section" class="event-date-fieldset" hidden>
+                                        <legend>👤 Chọn đối tượng tham gia</legend>
+                                        <div id="event-object-options" class="event-date-grid"></div>
+                                    </fieldset>
 
-                                    <!-- Tóm tắt cấu hình tự động kéo về -->
-                                    <div id="event-payload-summary" class="uth-payload-summary"></div>
+                                    <p id="event-object-empty-note" hidden></p>
+                                </div>
 
-                                    <!-- Nút ĐĂNG KÝ NGAY chuẩn Portal -->
-                                    <button type="button" id="event-register-btn" class="btn uth-register-now-btn"
-                                        onclick="handleRegisterEvent()">
-                                        🎟 ĐĂNG KÝ NGAY
+                                <div class="event-cta-row">
+                                    <button type="button" id="event-register-btn" class="btn btn-primary event-register-cta" onclick="handleRegisterEvent()">
+                                        🎟️ ĐĂNG KÝ NGAY
                                     </button>
+                                    <button type="button" id="event-cancel-btn" class="btn btn-outline event-cancel-cta" onclick="handleCancelEvent()">
+                                        Hủy đăng ký
+                                    </button>
+                                </div>
 
-                                    <div class="uth-secondary-actions">
-                                        <button type="button" id="event-cancel-btn" class="btn btn-danger btn-sm"
-                                            onclick="handleCancelEvent()">
-                                            ❌ Hủy đăng ký sự kiện
-                                        </button>
-                                        <button type="button" id="event-reload-detail-btn" class="btn btn-outline btn-sm"
-                                            onclick="reloadSelectedEvent()">
-                                            🔄 Làm mới chi tiết
-                                        </button>
+                                <!-- Hidden internal state fields (synced automatically from Portal APIs) -->
+                                <div id="event-hidden-state" hidden aria-hidden="true">
+                                    <span id="event-detail-id-badge"></span>
+                                    <input type="number" id="event-id-input" min="1" step="1">
+                                    <input type="number" id="event-date-id-input" min="1" step="1">
+                                    <input type="number" id="event-object-id-input" min="1" step="1">
+                                    <code id="event-endpoint-preview"></code>
+                                    <pre id="event-payload-preview"></pre>
+                                    <p id="event-validation"></p>
+                                </div>
+                            </div>
+
+                            <div class="card event-auto-card">
+                                <div class="event-section-head">
+                                    <h3>⏱️ Hẹn giờ &amp; Tự động săn vé</h3>
+                                </div>
+                                <p class="event-browser-note">Đặt giờ mở đăng ký (nếu muốn) rồi bấm <strong>Bắt đầu</strong>. Mặc định <strong>0 = săn liên tục đến khi đăng ký thành công</strong> (tự đăng nhập lại nếu mất phiên).</p>
+                                <div class="event-form-grid event-auto-grid">
+                                    <div class="form-group">
+                                        <label for="event-timer-input">Hẹn giờ chạy (không bắt buộc)</label>
+                                        <input type="time" id="event-timer-input" step="1"
+                                            title="Để trống nếu muốn chạy ngay lập tức">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="event-retry-input">Số lượt thử (0 = đến khi thành công)</label>
+                                        <input type="number" id="event-retry-input" value="0" min="0" step="1"
+                                            inputmode="numeric">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="event-delay-min-input">Tốc độ tối thiểu (ms)</label>
+                                        <input type="number" id="event-delay-min-input" value="360" min="1" step="1"
+                                            inputmode="numeric">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="event-delay-max-input">Tốc độ tối đa (ms)</label>
+                                        <input type="number" id="event-delay-max-input" value="560" min="1" step="1"
+                                            inputmode="numeric">
                                     </div>
                                 </div>
+                                <div class="btn-group event-actions">
+                                    <button type="button" id="event-auto-btn" class="btn btn-primary event-auto-start-btn" onclick="startAutoEvent()">▶ Bắt đầu săn vé</button>
+                                    <button type="button" id="event-stop-btn" class="btn btn-danger" onclick="stopAutoEvent()" disabled>⏹ Dừng</button>
+                                </div>
+                                <div class="event-run-status-box">
+                                    <span id="event-run-status" role="status">Sẵn sàng</span>
+                                    <p id="event-run-config" class="event-help"></p>
+                                </div>
                             </div>
-                        </div>
 
-                        <!-- Card 3: Tự động săn vé & Hẹn giờ mở cổng (dùng trực tiếp sự kiện đang chọn) -->
-                        <div class="card" id="event-auto-card">
-                            <h3>⚡ Tự động săn vé sự kiện & Hẹn giờ mở cổng</h3>
-                            <p class="event-browser-note">
-                                Sử dụng trực tiếp <strong>Sự kiện, Ngày tham gia và Đối tượng</strong> đã tự động tải ở trên (không cần nhập ID thủ công).
-                                Hệ thống spam liên tục cho đến khi đăng ký thành công hoặc sự kiện đã được đăng ký, tự động đăng nhập lại khi hết phiên.
-                            </p>
-                            <div class="event-form-grid event-auto-grid">
-                                <div class="form-group">
-                                    <label for="event-timer-input">Hẹn giờ mở cổng (tùy chọn)</label>
-                                    <input type="time" id="event-timer-input" step="1"
-                                        title="Để trống nếu muốn chạy săn ngay lập tức">
+                            <div class="card">
+                                <div class="log-header">
+                                    <h3>📋 Nhật ký đăng ký sự kiện</h3>
+                                    <button type="button" class="btn btn-sm btn-ghost" onclick="clearEventLog()">Xóa log</button>
                                 </div>
-                                <div class="form-group">
-                                    <label for="event-delay-min-input">Delay Min (ms)</label>
-                                    <input type="number" id="event-delay-min-input" value="100" min="1" step="1"
-                                        inputmode="numeric">
-                                </div>
-                                <div class="form-group">
-                                    <label for="event-delay-max-input">Delay Max (ms)</label>
-                                    <input type="number" id="event-delay-max-input" value="150" min="1" step="1"
-                                        inputmode="numeric">
-                                </div>
+                                <div id="event-log" class="log-container"></div>
                             </div>
-                            <div class="btn-group event-actions">
-                                <button id="event-auto-btn" class="btn btn-primary" onclick="startAutoEvent()">
-                                    ▶ Bắt đầu tự động săn vé
-                                </button>
-                                <button id="event-stop-btn" class="btn btn-danger" onclick="stopAutoEvent()" disabled>
-                                    ⏹ Dừng
-                                </button>
-                            </div>
-                            <p id="event-run-status" role="status">Sẵn sàng</p>
-                            <p id="event-run-config" class="event-help"></p>
-                        </div>
-
-                        <div class="card">
-                            <div class="log-header">
-                                <h3>📋 Log sự kiện</h3>
-                                <button class="btn btn-sm btn-ghost" onclick="clearEventLog()">Xóa log</button>
-                            </div>
-                            <div id="event-log" class="log-container"></div>
                         </div>
                     </div>
                     <!-- Tab 9: Lịch học dự kiến -->
@@ -1565,9 +1562,9 @@
                 </div>
 
                 <div id="toast-container" class="toast-container"></div>
-                <script src="/js/api.js?v=8.0"></script>
-                <script src="/js/app.js?v=8.0"></script>
-                <script src="/js/events.js?v=8.0"></script>
+                <script src="/js/api.js?v=7.9"></script>
+                <script src="/js/app.js?v=7.9"></script>
+                <script src="/js/events.js?v=7.9"></script>
 </body>
 
 </html>
