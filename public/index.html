@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Tool ĐKHP - Đăng ký học phần tự động cho sinh viên ĐH GTVT TP.HCM">
     <title>Tool ĐKHP UTH - Đăng ký học phần tự động</title>
-    <link rel="stylesheet" href="/css/style.css?v=7.9">
+    <link rel="stylesheet" href="/css/style.css?v=7.11">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -791,11 +791,13 @@
                                         <img id="event-detail-banner" class="event-detail-banner" alt="Banner sự kiện">
                                     </div>
 
-                                    <div class="event-status-bar-wrap">
+                                    <div id="event-status-bar-wrap" class="event-status-bar-wrap">
                                         <span id="event-detail-status" class="event-status-badge">Đang mở đăng ký</span>
                                     </div>
 
-                                    <div class="event-detail-header">
+                                    <div id="event-registered-ticket" class="event-ticket-wrap" hidden></div>
+
+                                    <div id="event-detail-header" class="event-detail-header">
                                         <div class="event-kicker-label">SỰ KIỆN</div>
                                         <h3 id="event-detail-title" class="event-detail-title"></h3>
                                     </div>
@@ -1564,7 +1566,7 @@
                 <div id="toast-container" class="toast-container"></div>
                 <script src="/js/api.js?v=7.9"></script>
                 <script src="/js/app.js?v=7.9"></script>
-                <script src="/js/events.js?v=7.10"></script>
+                <script src="/js/events.js?v=7.11"></script>
 </body>
 
 </html>

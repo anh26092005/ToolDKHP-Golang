@@ -212,11 +212,19 @@ test('auto-discovers MC UTH event 121 via real Cloudflare gateway, omits null ob
 
         // User just clicks "ĐĂNG KÝ NGAY" with zero manual typing
         await h.context.handleRegisterEvent();
-        const regCall = upstream.at(-1);
-        assert.equal(regCall.url, 'https://portal.ut.edu.vn/api/v1/eventWeb/register?eventId=121');
+        const regCall = upstream.find(call => call.url === 'https://portal.ut.edu.vn/api/v1/eventWeb/register?eventId=121');
+        assert.ok(regCall, 'Register request must be sent');
         assert.equal(regCall.options.method, 'POST');
         assert.equal(regCall.options.headers.get('Authorization'), 'Bearer test-token');
         assert.deepEqual(JSON.parse(regCall.options.body), { dateId: 196 });
+        assert.equal(upstream.at(-1).url, 'https://portal.ut.edu.vn/api/v1/eventWeb/getInfo?eventId=121');
+        // Ticket UI appears immediately even when getInfo returns null right after register
+        assert.equal(h.nodes.get('event-registered-ticket').hidden, false);
+        assert.match(h.nodes.get('event-registered-ticket').innerHTML, /29/);
+        assert.match(h.nodes.get('event-registered-ticket').innerHTML, /NOV/);
+        assert.match(h.nodes.get('event-registered-ticket').innerHTML, /29\/11\/2026/);
+        assert.equal(h.nodes.get('event-register-btn').hidden, true);
+        assert.equal(h.nodes.get('event-cancel-btn').textContent, 'HỦY ĐĂNG KÝ');
     } finally {
         global.fetch = originalFetch;
     }
@@ -256,9 +264,13 @@ test('event with both getDate and getObject auto-populates both and allows chang
     h.nodes.get('tab-events').dispatch('change', { target: { name: 'event-date-option', value: '184' } });
     h.nodes.get('tab-events').dispatch('change', { target: { name: 'event-object-option', value: '15' } });
     await h.context.handleRegisterEvent();
-    const last = h.requests.at(-1);
-    assert.equal(last.endpoint, '/eventWeb/register?eventId=114');
-    assert.deepEqual(last.data, { dateId: 184, objectId: 15 });
+    const regReq = h.requests.find(req => req.endpoint === '/eventWeb/register?eventId=114');
+    assert.ok(regReq);
+    assert.deepEqual(regReq.data, { dateId: 184, objectId: 15 });
+    assert.equal(h.requests.at(-1).endpoint, '/eventWeb/getInfo?eventId=114');
+    assert.equal(h.nodes.get('event-registered-ticket').hidden, false);
+    assert.match(h.nodes.get('event-registered-ticket').innerHTML, /17\/11\/2026/);
+    assert.match(h.nodes.get('event-registered-ticket').innerHTML, /Cán bộ/);
 });
 
 test('manual and auto share validation, omit empty optional IDs, and snapshot all IDs/settings', async () => {
@@ -720,4 +732,143 @@ test('an expired-token JSON response with HTTP 200 also refreshes the session', 
     h.context.client.saveCredentials('student-A', 'test-password');
     assert.equal((await h.context.client.registerEvent(121, 196)).success, true);
     assert.equal(logins, 1);
+});
+
+test('successful registration renders UTH ticket card from getInfo and cancel restores registration form', async () => {
+    let registered = false;
+    const h = browser({
+        reply: (payload) => {
+            if (payload.endpoint === '/notification/getNote') {
+                return {
+                    success: true,
+                    body: [{
+                        tieuDe: 'Đang có sự kiện mới chờ đăng ký',
+                        noiDung: "<a href='/event/122'>Đăng ký khám sức khỏe định kỳ sinh viên năm học 2026 - 2027</a>"
+                    }]
+                };
+            }
+            if (payload.endpoint === '/eventWeb/getDetail/122') {
+                return {
+                    success: true,
+                    body: {
+                        tenSuKien: 'Đăng ký khám sức khỏe định kỳ sinh viên năm học 2026 - 2027',
+                        diaDiem: 'Giảng đường Võ Oanh',
+                        diaChi: 'số 2, đường Võ Oanh, P. Thạnh Mỹ Tây, TP. HCM'
+                    }
+                };
+            }
+            if (payload.endpoint === '/eventWeb/getDate?eventId=122') {
+                return { success: true, body: [{ id: 205, date: '07/12/2026' }] };
+            }
+            if (payload.endpoint === '/eventWeb/getObject?eventId=122') {
+                return { success: true, body: null };
+            }
+            if (payload.endpoint === '/eventWeb/getInfo?eventId=122') {
+                return {
+                    success: true,
+                    body: registered ? {
+                        eventName: 'Đăng ký khám sức khỏe định kỳ sinh viên năm học 2026 - 2027',
+                        status: 'Đã Duyệt',
+                        date: '07/12/2026',
+                        startTime: '07:00:00',
+                        endTime: '17:00:00',
+                        location: 'Giảng đường Võ Oanh',
+                        address: 'số 2, đường Võ Oanh, P. Thạnh Mỹ Tây, TP. HCM'
+                    } : null
+                };
+            }
+            if (payload.endpoint === '/eventWeb/register?eventId=122') {
+                registered = true;
+                return { success: true, status: 200, message: 'Đã đăng ký sự kiện thành công', body: null };
+            }
+            if (payload.endpoint === '/eventWeb/cancel/122') {
+                registered = false;
+                return { success: true, status: 200, message: 'Đã hủy đăng ký sự kiện thành công', body: null };
+            }
+            return { success: false, message: 'Unexpected endpoint' };
+        }
+    });
+
+    await h.context.loadEventNotes(true);
+    await h.context.selectEvent(122);
+
+    // Before registering: ticket hidden, register CTA & date options visible
+    assert.equal(h.nodes.get('event-registered-ticket').hidden, true);
+    assert.equal(h.nodes.get('event-register-btn').hidden, false);
+    assert.equal(h.nodes.get('event-dates-section').hidden, false);
+    assert.equal(h.nodes.get('event-cancel-btn').textContent, 'Hủy đăng ký');
+
+    // Register via auto loop -> syncs getInfo and renders the UTH ticket UI
+    const running = h.context.startAutoEvent();
+    await flush();
+    await running;
+
+    const ticket = h.nodes.get('event-registered-ticket');
+    assert.equal(ticket.hidden, false);
+    assert.match(ticket.innerHTML, /class="event-ticket-day">07</);
+    assert.match(ticket.innerHTML, /class="event-ticket-month">DEC</);
+    assert.match(ticket.innerHTML, /class="event-ticket-year">2026</);
+    assert.match(ticket.innerHTML, /Đăng ký khám sức khỏe định kỳ sinh viên năm học 2026 - 2027/);
+    assert.match(ticket.innerHTML, /Đã Duyệt/);
+    assert.match(ticket.innerHTML, /07\/12\/2026/);
+    assert.match(ticket.innerHTML, /07:00:00 — 17:00:00/);
+    assert.match(ticket.innerHTML, /Giảng đường Võ Oanh/);
+    assert.match(ticket.innerHTML, /số 2, đường Võ Oanh, P\. Thạnh Mỹ Tây, TP\. HCM/);
+
+    assert.equal(h.nodes.get('event-register-btn').hidden, true);
+    assert.equal(h.nodes.get('event-dates-section').hidden, true);
+    assert.equal(h.nodes.get('event-detail-header').hidden, true);
+    assert.equal(h.nodes.get('event-cancel-btn').textContent, 'HỦY ĐĂNG KÝ');
+    assert.match(h.nodes.get('event-cancel-btn').className, /event-cancel-cta-primary/);
+    assert.match(h.nodes.get('event-detail-status').textContent, /Bạn đã đăng ký sự kiện này/);
+    assert.match(h.nodes.get('event-notes-list').innerHTML, /Đã ĐK/);
+
+    // Cancel registration -> ticket disappears, registration form & CTA return
+    await h.context.handleCancelEvent();
+    assert.equal(ticket.hidden, true);
+    assert.equal(ticket.innerHTML, '');
+    assert.equal(h.nodes.get('event-register-btn').hidden, false);
+    assert.equal(h.nodes.get('event-dates-section').hidden, false);
+    assert.equal(h.nodes.get('event-detail-header').hidden, false);
+    assert.equal(h.nodes.get('event-cancel-btn').textContent, 'Hủy đăng ký');
+    assert.ok(!h.nodes.get('event-notes-list').innerHTML.includes('Đã ĐK'));
+});
+
+test('already-registered event loaded via selectEvent renders ticket immediately and escapes Portal HTML', async () => {
+    const h = browser({
+        reply: (payload) => {
+            if (payload.endpoint === '/eventWeb/getDetail/123') {
+                return { success: true, body: { tenSuKien: 'Sự kiện <script>alert(1)</script>' } };
+            }
+            if (payload.endpoint === '/eventWeb/getDate?eventId=123') {
+                return { success: true, body: [] };
+            }
+            if (payload.endpoint === '/eventWeb/getObject?eventId=123') {
+                return { success: true, body: [] };
+            }
+            if (payload.endpoint === '/eventWeb/getInfo?eventId=123') {
+                return {
+                    success: true,
+                    body: {
+                        tenSuKien: 'Sự kiện <b>An toàn</b>',
+                        trangThai: 'PENDING',
+                        ngayThamGia: '2026-12-07',
+                        diaDiem: '<img src=x onerror=alert(1)> Hội trường'
+                    }
+                };
+            }
+            return { success: true, body: null };
+        }
+    });
+
+    await h.context.selectEvent(123);
+    const ticket = h.nodes.get('event-registered-ticket');
+    assert.equal(ticket.hidden, false);
+    assert.match(ticket.innerHTML, /07/);
+    assert.match(ticket.innerHTML, /DEC/);
+    assert.match(ticket.innerHTML, /2026/);
+    assert.match(ticket.innerHTML, /Chờ duyệt/);
+    assert.match(ticket.innerHTML, /event-ticket-status-pill pending/);
+    assert.ok(!ticket.innerHTML.includes('<img'));
+    assert.ok(!ticket.innerHTML.includes('<script'));
 });

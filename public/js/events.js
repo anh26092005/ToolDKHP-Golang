@@ -25,6 +25,8 @@ let selectedEventInfo = null;
 let eventNotesLoaded = false;
 let eventLoadSequence = 0;
 let eventBannerDismissed = false;
+const registeredEventIds = new Set();
+const EVENT_TICKET_MONTHS = Object.freeze(['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']);
 
 function parseEventRetries(value) {
     const text = String(value ?? '').trim();
@@ -229,12 +231,16 @@ function renderEventNotesList() {
     }
     container.innerHTML = discoveredEvents.map((ev, index) => {
         const activeClass = Number(selectedEventId) === ev.eventId ? ' active' : '';
+        const registeredBadge = registeredEventIds.has(ev.eventId)
+            ? '<span class="event-note-registered-pill">✓ Đã ĐK</span>'
+            : '';
         return `
             <button type="button" class="event-note-item${activeClass}" data-event-id="${ev.eventId}" onclick="selectEvent(${ev.eventId})">
                 <div class="event-note-main">
                     <div class="event-note-kicker">${index + 1}. ${escapeHtml(ev.noteTitle)}</div>
                     <div class="event-note-title">${escapeHtml(ev.title)}</div>
                 </div>
+                ${registeredBadge}
                 <span class="event-note-chevron" aria-hidden="true">›</span>
             </button>
         `;
@@ -282,6 +288,309 @@ function setNodeHidden(id, hidden) {
     if (el) el.hidden = !!hidden;
 }
 
+function isRegisteredEventInfo(info) {
+    if (!info) return false;
+    if (Array.isArray(info)) {
+        return info.some(item => isRegisteredEventInfo(item));
+    }
+    if (typeof info !== 'object') return false;
+    const keys = Object.keys(info);
+    if (keys.length === 0) return false;
+    if (info.isRegistered === false || info.registered === false || info.daDangKy === false) {
+        return Boolean(info.id || info.date || info.eventDate || info.ngayThamGia);
+    }
+    return true;
+}
+
+function getPrimaryEventInfoRecord(info) {
+    if (!info) return {};
+    if (Array.isArray(info)) {
+        return info.find(item => item && typeof item === 'object' && Object.keys(item).length > 0) || {};
+    }
+    return typeof info === 'object' ? info : {};
+}
+
+function pickFirstEventText(source, keys) {
+    if (!source || typeof source !== 'object') return '';
+    for (const key of keys) {
+        const value = source[key];
+        if (typeof value === 'string' && value.trim()) {
+            const clean = stripHtmlTags(value);
+            if (clean) return clean;
+        }
+    }
+    return '';
+}
+
+function parseEventTicketDate(raw) {
+    const text = stripHtmlTags(raw);
+    if (!text) return null;
+
+    let day, month, year;
+    let match = text.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (match) {
+        day = Number(match[1]);
+        month = Number(match[2]);
+        year = Number(match[3]);
+    } else {
+        match = text.match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+        if (match) {
+            year = Number(match[1]);
+            month = Number(match[2]);
+            day = Number(match[3]);
+        }
+    }
+
+    if (!day || !month || !year || month < 1 || month > 12 || day < 1 || day > 31) {
+        return null;
+    }
+
+    const dayStr = String(day).padStart(2, '0');
+    const monthStr = String(month).padStart(2, '0');
+    return {
+        day: dayStr,
+        monthShort: EVENT_TICKET_MONTHS[month - 1],
+        year: String(year),
+        formatted: `${dayStr}/${monthStr}/${year}`
+    };
+}
+
+function resolveEventTicketStatus(record) {
+    const rawText = pickFirstEventText(record, [
+        'statusName', 'tenTrangThai', 'trangThaiText', 'trangThaiDuyet',
+        'approvalStatus', 'stateName'
+    ]) || (typeof record?.trangThai === 'string' ? stripHtmlTags(record.trangThai) : '')
+      || (typeof record?.status === 'string' ? stripHtmlTags(record.status) : '');
+
+    if (rawText) {
+        const normalized = rawText.toLowerCase();
+        if (normalized === 'approved' || normalized === 'da_duyet') {
+            return { label: 'Đã Duyệt', tone: 'approved' };
+        }
+        if (normalized === 'pending' || normalized === 'cho_duyet' || normalized.includes('chờ')) {
+            return {
+                label: (normalized === 'pending' || normalized === 'cho_duyet') ? 'Chờ duyệt' : rawText,
+                tone: 'pending'
+            };
+        }
+        if (normalized === 'rejected' || normalized === 'tu_choi' || normalized.includes('từ chối')) {
+            return {
+                label: (normalized === 'rejected' || normalized === 'tu_choi') ? 'Từ chối' : rawText,
+                tone: 'rejected'
+            };
+        }
+        if (normalized === 'registered' || normalized === 'da_dang_ky') {
+            return { label: 'Đã đăng ký', tone: 'approved' };
+        }
+        return { label: rawText, tone: 'approved' };
+    }
+
+    if (record?.isApproved === true || record?.daDuyet === true || record?.approved === true || record?.trangThai === 1 || record?.status === 1) {
+        return { label: 'Đã Duyệt', tone: 'approved' };
+    }
+    if (record?.isApproved === false || record?.daDuyet === false || record?.approved === false || record?.trangThai === 0 || record?.status === 0) {
+        return { label: 'Chờ duyệt', tone: 'pending' };
+    }
+    return { label: 'Đã đăng ký', tone: 'approved' };
+}
+
+function buildFallbackEventRegistrationInfo(eventId, { dateId = null, objectId = null } = {}) {
+    const detail = selectedEventDetail && typeof selectedEventDetail === 'object' ? selectedEventDetail : {};
+    const discovered = discoveredEvents.find(ev => ev.eventId === Number(eventId));
+    const chosenDate = selectedEventDates.find(item => String(item.id) === String(dateId)) || selectedEventDates[0] || null;
+    const chosenObject = selectedEventObjects.find(item => String(item.id) === String(objectId)) || null;
+    return {
+        eventId: Number(eventId),
+        dateId: chosenDate?.id ?? dateId ?? null,
+        objectId: chosenObject?.id ?? objectId ?? null,
+        eventName: pickFirstEventText(detail, ['tenSuKien', 'title', 'name', 'tieuDe', 'eventName']) || discovered?.title || `Sự kiện #${eventId}`,
+        date: chosenDate?.label || pickFirstEventText(detail, ['ngayToChuc', 'ngaySuKien', 'eventDate', 'date', 'tuNgay', 'ngayBatDau', 'startDate']),
+        objectName: chosenObject?.label || '',
+        status: 'Đã đăng ký',
+        _optimistic: true
+    };
+}
+
+function extractEventTicketModel() {
+    const discovered = discoveredEvents.find(ev => ev.eventId === Number(selectedEventId));
+    const detail = selectedEventDetail && typeof selectedEventDetail === 'object' ? selectedEventDetail : {};
+    const record = getPrimaryEventInfoRecord(selectedEventInfo);
+    const nestedEvent = record.event && typeof record.event === 'object' ? record.event : {};
+    const nestedDate = (record.eventDate && typeof record.eventDate === 'object' ? record.eventDate : null)
+        || (record.dateInfo && typeof record.dateInfo === 'object' ? record.dateInfo : null)
+        || {};
+
+    const currentDateId = document.getElementById('event-date-id-input')?.value || '';
+    const currentObjectId = document.getElementById('event-object-id-input')?.value || '';
+    const recordDateId = record.dateId ?? record.eventDateId ?? nestedDate.id ?? currentDateId;
+    const recordObjectId = record.objectId ?? record.eventObjectId ?? currentObjectId;
+
+    const matchedDate = selectedEventDates.find(item => String(item.id) === String(recordDateId))
+        || (selectedEventDates.length === 1 ? selectedEventDates[0] : null);
+    const matchedObject = selectedEventObjects.find(item => String(item.id) === String(recordObjectId)) || null;
+    const dateRaw = matchedDate?.raw && typeof matchedDate.raw === 'object' ? matchedDate.raw : {};
+
+    const sources = [record, nestedDate, nestedEvent, dateRaw, detail];
+    const pickFromAll = keys => {
+        for (const src of sources) {
+            const val = pickFirstEventText(src, keys);
+            if (val) return val;
+        }
+        return '';
+    };
+
+    const title = pickFromAll(['eventName', 'tenSuKien', 'title', 'name', 'tieuDe'])
+        || discovered?.title
+        || `Sự kiện #${selectedEventId}`;
+
+    const status = resolveEventTicketStatus(record);
+
+    const rawDate = pickFirstEventText(record, ['date', 'eventDate', 'ngayThamGia', 'ngayToChuc', 'ngaySuKien', 'ngay', 'startDate', 'tuNgay'])
+        || pickFirstEventText(nestedDate, ['date', 'ngay', 'ngayThamGia'])
+        || matchedDate?.label
+        || pickFirstEventText(detail, ['ngayToChuc', 'ngaySuKien', 'eventDate', 'date', 'tuNgay', 'ngayBatDau', 'startDate']);
+    const dateInfo = parseEventTicketDate(rawDate);
+    const dateText = dateInfo ? dateInfo.formatted : rawDate;
+
+    let timeText = pickFromAll(['timeRange', 'thoiGian', 'khungGio', 'time']);
+    if (!timeText) {
+        const startTime = pickFromAll(['startTime', 'timeStart', 'gioBatDau', 'tuGio', 'fromTime', 'thoiGianBatDau']);
+        const endTime = pickFromAll(['endTime', 'timeEnd', 'gioKetThuc', 'denGio', 'toTime', 'thoiGianKetThuc']);
+        if (startTime && endTime) {
+            timeText = `${startTime} — ${endTime}`;
+        } else if (startTime || endTime) {
+            timeText = startTime || endTime;
+        }
+    }
+    if (!timeText) {
+        const fromDate = pickFirstEventText(detail, ['tuNgay', 'ngayBatDau', 'startDate']);
+        const toDate = pickFirstEventText(detail, ['denNgay', 'ngayKetThuc', 'endDate']);
+        const range = [fromDate, toDate].filter(Boolean).join(' — ');
+        if (range && range !== dateText) timeText = range;
+    }
+
+    let locationName = pickFromAll(['locationName', 'tenDiaDiem', 'venue', 'place', 'diaDiem', 'location', 'room', 'phong']);
+    let locationAddress = pickFromAll(['address', 'diaChi', 'locationDetail', 'chiTietDiaDiem', 'subAddress']);
+    if (!locationName && locationAddress) {
+        locationName = locationAddress;
+        locationAddress = '';
+    } else if (locationAddress && locationName && locationAddress.toLowerCase() === locationName.toLowerCase()) {
+        locationAddress = '';
+    }
+
+    const objectLabel = pickFirstEventText(record, ['objectName', 'tenDoiTuong'])
+        || matchedObject?.label
+        || '';
+
+    return {
+        title,
+        status,
+        dateInfo,
+        dateText,
+        timeText,
+        locationName,
+        locationAddress,
+        objectLabel
+    };
+}
+
+function renderRegisteredEventTicket() {
+    const model = extractEventTicketModel();
+    const stubHtml = model.dateInfo
+        ? `
+            <span class="event-ticket-day">${escapeHtml(model.dateInfo.day)}</span>
+            <span class="event-ticket-month">${escapeHtml(model.dateInfo.monthShort)}</span>
+            <span class="event-ticket-year">${escapeHtml(model.dateInfo.year)}</span>
+        `
+        : `
+            <span class="event-ticket-day" aria-hidden="true">✓</span>
+            <span class="event-ticket-month">ĐÃ ĐK</span>
+        `;
+
+    const badgeClass = model.status.tone === 'pending'
+        ? 'event-ticket-status-pill pending'
+        : model.status.tone === 'rejected'
+            ? 'event-ticket-status-pill rejected'
+            : 'event-ticket-status-pill';
+
+    const rows = [];
+    if (model.dateText) {
+        rows.push(`
+            <div class="event-ticket-row">
+                <svg class="event-ticket-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <div class="event-ticket-row-content">
+                    <strong class="event-ticket-value">${escapeHtml(model.dateText)}</strong>
+                </div>
+            </div>
+        `);
+    }
+    if (model.timeText) {
+        rows.push(`
+            <div class="event-ticket-row">
+                <svg class="event-ticket-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <line x1="3" y1="10" x2="21" y2="10"></line>
+                </svg>
+                <div class="event-ticket-row-content">
+                    <span class="event-ticket-label">THỜI GIAN:</span>
+                    <strong class="event-ticket-value">${escapeHtml(model.timeText)}</strong>
+                </div>
+            </div>
+        `);
+    }
+    if (model.locationName) {
+        const subAddress = model.locationAddress
+            ? `<span class="event-ticket-subtext">${escapeHtml(model.locationAddress)}</span>`
+            : '';
+        rows.push(`
+            <div class="event-ticket-row">
+                <svg class="event-ticket-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                    <circle cx="12" cy="10" r="3"></circle>
+                </svg>
+                <div class="event-ticket-row-content">
+                    <strong class="event-ticket-value">${escapeHtml(model.locationName)}</strong>
+                    ${subAddress}
+                </div>
+            </div>
+        `);
+    }
+    if (model.objectLabel) {
+        rows.push(`
+            <div class="event-ticket-row">
+                <svg class="event-ticket-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <div class="event-ticket-row-content">
+                    <span class="event-ticket-label">ĐỐI TƯỢNG:</span>
+                    <strong class="event-ticket-value">${escapeHtml(model.objectLabel)}</strong>
+                </div>
+            </div>
+        `);
+    }
+
+    return `
+        <div class="event-ticket-card" role="region" aria-label="Vé đăng ký sự kiện">
+            <div class="event-ticket-stub">
+                ${stubHtml}
+            </div>
+            <div class="event-ticket-body">
+                <h4 class="event-ticket-title">${escapeHtml(model.title)}</h4>
+                <div class="event-ticket-badge-row">
+                    <span class="${badgeClass}">${escapeHtml(model.status.label)}</span>
+                </div>
+                ${rows.length ? `<div class="event-ticket-details">${rows.join('')}</div>` : ''}
+            </div>
+        </div>
+    `;
+}
+
 function renderSelectedEventDetail() {
     setNodeHidden('event-detail-empty', true);
     setNodeHidden('event-detail-loading', true);
@@ -289,6 +598,7 @@ function renderSelectedEventDetail() {
 
     const discovered = discoveredEvents.find(ev => ev.eventId === Number(selectedEventId));
     const detail = selectedEventDetail && typeof selectedEventDetail === 'object' ? selectedEventDetail : {};
+    const alreadyRegistered = isRegisteredEventInfo(selectedEventInfo);
 
     const title = stripHtmlTags(detail.tenSuKien || detail.title || detail.name || detail.tieuDe || discovered?.title || `Sự kiện #${selectedEventId}`);
     const desc = stripHtmlTags(detail.moTa || detail.noiDung || detail.description || detail.content || '');
@@ -301,9 +611,13 @@ function renderSelectedEventDetail() {
     setNodeText('event-detail-title', title);
     setNodeText('event-detail-id-badge', `eventId = ${selectedEventId}`);
 
+    const statusBar = document.getElementById('event-status-bar-wrap');
+    if (statusBar) {
+        statusBar.className = alreadyRegistered ? 'event-status-bar-wrap registered' : 'event-status-bar-wrap';
+    }
+
     const statusBadge = document.getElementById('event-detail-status');
     if (statusBadge) {
-        const alreadyRegistered = selectedEventInfo && typeof selectedEventInfo === 'object' && Object.keys(selectedEventInfo).length > 0;
         statusBadge.textContent = alreadyRegistered ? '✓ Bạn đã đăng ký sự kiện này' : '🟢 Đang mở đăng ký';
         statusBadge.className = alreadyRegistered ? 'event-status-badge registered' : 'event-status-badge';
     }
@@ -315,6 +629,38 @@ function renderSelectedEventDetail() {
     } else {
         setNodeHidden('event-detail-banner-wrap', true);
     }
+
+    const ticketEl = document.getElementById('event-registered-ticket');
+    if (ticketEl) {
+        if (alreadyRegistered) {
+            ticketEl.innerHTML = renderRegisteredEventTicket();
+            ticketEl.hidden = false;
+        } else {
+            ticketEl.innerHTML = '';
+            ticketEl.hidden = true;
+        }
+    }
+
+    setNodeHidden('event-register-btn', alreadyRegistered);
+    const cancelBtn = document.getElementById('event-cancel-btn');
+    if (cancelBtn) {
+        cancelBtn.className = alreadyRegistered
+            ? 'btn btn-danger event-cancel-cta event-cancel-cta-primary'
+            : 'btn btn-outline event-cancel-cta';
+        cancelBtn.textContent = alreadyRegistered ? 'HỦY ĐĂNG KÝ' : 'Hủy đăng ký';
+    }
+
+    if (alreadyRegistered) {
+        setNodeHidden('event-detail-header', true);
+        setNodeHidden('event-detail-desc', true);
+        setNodeHidden('event-detail-meta', true);
+        setNodeHidden('event-dates-section', true);
+        setNodeHidden('event-objects-section', true);
+        setNodeHidden('event-object-empty-note', true);
+        return;
+    }
+
+    setNodeHidden('event-detail-header', false);
 
     const descEl = document.getElementById('event-detail-desc');
     if (descEl && desc) {
@@ -424,6 +770,12 @@ async function selectEvent(eventId) {
     selectedEventObjects = normalizeEventObjects(objectsRes.data);
     selectedEventInfo = infoRes.data;
 
+    if (isRegisteredEventInfo(selectedEventInfo)) {
+        registeredEventIds.add(id);
+    } else {
+        registeredEventIds.delete(id);
+    }
+
     if (dateIdInput) {
         dateIdInput.value = selectedEventDates.length > 0 ? String(selectedEventDates[0].id) : '';
     }
@@ -432,6 +784,7 @@ async function selectEvent(eventId) {
     }
 
     renderSelectedEventDetail();
+    renderEventNotesList();
     updateEventForm();
     saveEventFormState();
 
@@ -578,6 +931,40 @@ function getSelectedEventDisplayName(eventId) {
     return stripHtmlTags(selectedEventDetail?.tenSuKien || selectedEventDetail?.title || discovered?.title || 'sự kiện đã chọn');
 }
 
+async function markEventRegistered(eventId, { dateId = null, objectId = null } = {}) {
+    const id = Number(eventId);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    registeredEventIds.add(id);
+
+    if (Number(selectedEventId) === id) {
+        selectedEventInfo = buildFallbackEventRegistrationInfo(id, { dateId, objectId });
+        renderSelectedEventDetail();
+        renderEventNotesList();
+
+        const seq = eventLoadSequence;
+        try {
+            const infoRes = await api.getEventInfo(id);
+            if (seq === eventLoadSequence && Number(selectedEventId) === id && isRegisteredEventInfo(infoRes?.data)) {
+                selectedEventInfo = infoRes.data;
+                renderSelectedEventDetail();
+            }
+        } catch (_) { /* Keep fallback ticket visible when Portal getInfo is unavailable. */ }
+    } else {
+        renderEventNotesList();
+    }
+}
+
+function markEventCancelled(eventId) {
+    const id = Number(eventId);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    registeredEventIds.delete(id);
+    if (Number(selectedEventId) === id) {
+        selectedEventInfo = null;
+        renderSelectedEventDetail();
+    }
+    renderEventNotesList();
+}
+
 async function handleRegisterEvent() {
     if (eventAutoRun || eventRequestInFlight || eventManualBusy) return;
     const data = getEventData();
@@ -593,7 +980,10 @@ async function handleRegisterEvent() {
         addEventLog(`${success ? '✅' : '❌'} ${result.message}`, success ? 'success' : 'error');
         showToast(escapeHtml(safeEventMessage(result.message)), success ? 'success' : 'error');
         setEventStatus(success ? 'Đăng ký sự kiện thành công' : 'Đăng ký sự kiện chưa thành công');
-        if (success && typeof playSuccessSound === 'function') playSuccessSound();
+        if (success) {
+            if (typeof playSuccessSound === 'function') playSuccessSound();
+            await markEventRegistered(data.eventId, data.payload);
+        }
     } finally {
         eventManualBusy = false;
         updateEventButtons();
@@ -621,6 +1011,9 @@ async function handleCancelEvent() {
         addEventLog(`${success ? '🛑' : '❌'} ${result.message}`, 'error');
         showToast(escapeHtml(safeEventMessage(result.message)), 'error');
         setEventStatus(success ? 'Đã hủy đăng ký' : 'Hủy đăng ký chưa thành công');
+        if (success) {
+            markEventCancelled(eventId);
+        }
     } finally {
         eventManualBusy = false;
         updateEventButtons();
@@ -759,6 +1152,7 @@ async function runLocalEventLoop(run) {
             finishEventRun(run, `Đăng ký thành công sau ${formatEventAttemptLabel(run.attempts, run.retries)}`);
             showToast('Đăng ký sự kiện thành công!', 'success');
             if (typeof playSuccessSound === 'function') playSuccessSound();
+            await markEventRegistered(run.data.eventId, run.data.payload);
             return;
         }
         addEventLog(`❌ Lượt ${run.attempts}: ${result.message}`, 'error');
