@@ -618,8 +618,8 @@ async function handleCancelEvent() {
     try {
         const result = await sendEventRequest(() => api.cancelEvent(eventId));
         const success = result.success === true;
-        addEventLog(`${success ? '✅' : '❌'} ${result.message}`, success ? 'success' : 'error');
-        showToast(escapeHtml(safeEventMessage(result.message)), success ? 'success' : 'error');
+        addEventLog(`${success ? '🛑' : '❌'} ${result.message}`, 'error');
+        showToast(escapeHtml(safeEventMessage(result.message)), 'error');
         setEventStatus(success ? 'Đã hủy đăng ký' : 'Hủy đăng ký chưa thành công');
     } finally {
         eventManualBusy = false;

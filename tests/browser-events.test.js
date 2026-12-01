@@ -548,9 +548,11 @@ test('cancellation only validates eventId and duplicate manual clicks are serial
     assert.equal(h.requests.length, 1);
     assert.equal(h.requests[0].method, 'DELETE');
     assert.equal(h.requests[0].endpoint, '/eventWeb/cancel/121');
-    response.resolve({ success: true });
+    response.resolve({ success: true, message: 'Đã hủy thành công' });
     await cancel;
     assert.equal(h.nodes.get('event-auto-btn').disabled, false);
+    assert.equal(h.logs.at(-1).type, 'error');
+    assert.equal(h.toasts.at(-1).type, 'error');
 });
 
 test('event logs/toasts redact secrets and escape Portal HTML; drafts contain no credentials', async () => {
