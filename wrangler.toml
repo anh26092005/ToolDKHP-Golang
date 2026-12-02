@@ -1,4 +1,4 @@
-name = "tooldkhp-golang"
+name = "tooldkhp"
 main = "cloudflare-entry.js"
 compatibility_date = "2024-01-01"
 
