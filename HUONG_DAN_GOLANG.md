@@ -132,6 +132,37 @@ $env:PORTAL_DISABLE_HTTP2 = "true"
 
 Biến này được đọc khi khởi động HTTP client. Timeout TCP vẫn cần chờ mạng/Portal hồi phục. Khả năng xử lý của Portal trường quyết định request có thành công hay không; tăng goroutine hoặc tăng timeout không tự làm Portal hết quá tải.
 
+### Cấu hình Turnstile (SolverCF hoặc Peak)
+
+Portal UT kiểm tra header `X-Turnstile-Token` ở `/user/login`. Backend Go tự giải
+Turnstile bằng **SolverCF** hoặc **Peak**.
+
+**SolverCF (có free trial):**
+```powershell
+$env:TURNSTILE_PROVIDER = "solvercf"
+$env:SOLVERCF_CLIENT_KEY = "..."   # lấy tại https://solvercf.com/dashboard
+cd go-backend
+go run main.go
+```
+
+**Peak:**
+```powershell
+$env:PEAK_API_KEY = "pk_..."   # lấy tại https://peak.fo
+cd go-backend
+go run main.go
+```
+
+- Nếu có `SOLVERCF_CLIENT_KEY`, backend tự chọn SolverCF; muốn ép Peak thì đặt
+  `TURNSTILE_PROVIDER=peak`.
+- Áp dụng cho cả login thủ công (`POST /api/user/login`) và auto-relogin của worker.
+- Nếu thiếu key, API trả 503 kèm hướng dẫn; nếu key sai/hết credit, API cũng trả 503.
+- Mỗi lần login giải một token mới (token Turnstile dùng 1 lần, ~5 phút).
+- SolverCF trả kèm `userAgent`; backend Go tự dùng đúng User-Agent đó khi login.
+- Tùy chọn: `TURNSTILE_SITEKEY`, `TURNSTILE_PAGE_URL`, `TURNSTILE_ACTION`,
+  `TURNSTILE_CDATA`, `SOLVERCF_BASE_URL`, `SOLVERCF_PROXY`,
+  `SOLVERCF_TIMEOUT_SECONDS`, `PEAK_SOLVE_URL`, `PEAK_PROXY`, `PEAK_TIMEOUT_SECONDS`.
+- Không commit key vào repo.
+
 ### Kiểm tra cục bộ
 
 ```powershell

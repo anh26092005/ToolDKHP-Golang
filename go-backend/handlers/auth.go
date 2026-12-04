@@ -3,9 +3,10 @@
 package handlers
 
 import (
+	"context"
 	"dkhp-backend/config"
 	"dkhp-backend/models"
-	"io"
+	"errors"
 	"log"
 	"net/http"
 
@@ -34,7 +35,24 @@ func PostLogin(c *gin.Context) {
 	resp, err := services.RequestPortal(c.Request.Context(), services.DefaultClient, http.MethodPost, "/user/login",
 		&models.Credentials{Username: body.Username, Password: body.Password}, "")
 	if err != nil {
+		if errors.Is(err, services.ErrTurnstileSolve) || errors.Is(err, services.ErrTurnstileKeyMissing) {
+			log.Printf("[Auth] Giải Turnstile thất bại: %v", err)
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"success":       false,
+				"isServerError": true,
+				"message":       "Không giải được Turnstile. Kiểm tra PEAK_API_KEY/SOLVERCF_CLIENT_KEY và số dư nhà cung cấp rồi thử lại.",
+				"detail":        err.Error(),
+			})
+			return
+		}
 		sendPortalConnectionError(c, err, false)
+		return
+	}
+	if resp.StatusCode == http.StatusForbidden && !config.TurnstileConfigured() {
+		c.JSON(http.StatusForbidden, gin.H{
+			"success": false,
+			"message": "Portal yêu cầu Turnstile token. Server chưa cấu hình PEAK_API_KEY hoặc SOLVERCF_CLIENT_KEY.",
+		})
 		return
 	}
 	if resp.Temporary() {
@@ -74,18 +92,26 @@ func GetSummaryProfile(c *gin.Context) {
 		return
 	}
 
-	req, _ := http.NewRequestWithContext(c.Request.Context(), "GET", config.PortalBaseURL+"/user/getSummaryProfile", nil)
-	setPortalHeaders(req, token)
-
-	resp, err := services.DefaultClient.Do(req)
+	result, err := services.DoUpstream(
+		c.Request.Context(),
+		services.DefaultClient,
+		config.RequestTimeout,
+		services.DefaultRetryConfig(),
+		func(attemptCtx context.Context) (*http.Request, error) {
+			req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, config.PortalBaseURL+"/user/getSummaryProfile", nil)
+			if err != nil {
+				return nil, err
+			}
+			setPortalHeaders(req, token)
+			return req, nil
+		},
+	)
 	if err != nil {
 		sendPortalConnectionError(c, err, false)
 		return
 	}
-	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
-	c.Data(resp.StatusCode, "application/json; charset=utf-8", body)
+	c.Data(result.StatusCode, "application/json; charset=utf-8", result.Body)
 }
 
 // PostLogout xử lý đăng xuất
@@ -106,22 +132,31 @@ func GetValidate(c *gin.Context) {
 		return
 	}
 
-	req, _ := http.NewRequestWithContext(c.Request.Context(), "GET", config.PortalBaseURL+"/dkhp/getHocPhanHocMoi?idDot=0", nil)
-	setPortalHeaders(req, token)
-
-	resp, err := services.DefaultClient.Do(req)
+	result, err := services.DoUpstream(
+		c.Request.Context(),
+		services.DefaultClient,
+		config.RequestTimeout,
+		services.DefaultRetryConfig(),
+		func(attemptCtx context.Context) (*http.Request, error) {
+			req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, config.PortalBaseURL+"/dkhp/getHocPhanHocMoi?idDot=0", nil)
+			if err != nil {
+				return nil, err
+			}
+			setPortalHeaders(req, token)
+			return req, nil
+		},
+	)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Không thể kiểm tra token"})
 		return
 	}
-	defer resp.Body.Close()
 
-	if resp.StatusCode == 401 {
+	if result.StatusCode == http.StatusUnauthorized {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "Token đã hết hạn"})
 		return
 	}
 
-	if resp.StatusCode == 200 {
+	if result.StatusCode == http.StatusOK {
 		c.JSON(http.StatusOK, gin.H{"success": true, "message": "Token hợp lệ"})
 		return
 	}

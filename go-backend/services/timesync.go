@@ -19,27 +19,28 @@ func SyncTimeOffset(client *http.Client) time.Duration {
 }
 
 func SyncTimeOffsetContext(ctx context.Context, client *http.Client) time.Duration {
+	if client == nil {
+		client = DefaultClient
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
 	start := time.Now()
 
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://portal.ut.edu.vn", nil)
+	req, err := http.NewRequestWithContext(syncCtx, http.MethodGet, config.PortalOrigin, nil)
 	if err != nil {
 		log.Println("[TimeSync] Không thể tạo request:", err)
 		return 0
 	}
 	req.Header.Set("User-Agent", config.UserAgent)
 
-	// Timeout riêng cho sync time (3 giây)
-	syncClient := &http.Client{
-		Transport: client.Transport,
-		Timeout:   3 * time.Second,
-	}
-
-	resp, err := syncClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		log.Println("[TimeSync] Không thể kết nối Portal:", err)
 		return 0
 	}
-	defer resp.Body.Close()
+	// Drain body trước khi đóng để trả kết nối về HTTP keep-alive pool.
+	defer DrainAndClose(resp.Body)
 
 	end := time.Now()
 	rtt := end.Sub(start)

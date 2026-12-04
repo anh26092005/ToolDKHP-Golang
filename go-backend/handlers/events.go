@@ -133,13 +133,16 @@ func GetAutoEventStatus(c *gin.Context) {
 	logs := session.DrainLogs()
 
 	session.Mu.Lock()
+	status := session.Status
+	result := session.Result
+	session.Mu.Unlock()
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"status":  session.Status,
-		"result":  session.Result,
+		"status":  status,
+		"result":  result,
 		"logs":    logs,
 	})
-	session.Mu.Unlock()
 }
 
 // GetEventViewLogs hiển thị trang nhật ký sự kiện (HTML)
@@ -209,14 +212,13 @@ func GetEventViewLogs(c *gin.Context) {
 				stopBtn,
 			))
 
-			for _, log := range session.AllLogs {
-				t, _ := time.Parse(time.RFC3339Nano, log.Time)
-				loc, _ := time.LoadLocation("Asia/Ho_Chi_Minh")
-				timeStr := t.In(loc).Format("15:04:05")
+			for _, logEntry := range session.AllLogs {
+				t, _ := time.Parse(time.RFC3339Nano, logEntry.Time)
+				timeStr := t.In(hcmLocation).Format("15:04:05")
 				htmlBuilder.WriteString(fmt.Sprintf(`<div class="log-%s">[%s] %s</div>`,
-					html.EscapeString(log.Type),
+					html.EscapeString(logEntry.Type),
 					timeStr,
-					html.EscapeString(log.Message),
+					html.EscapeString(logEntry.Message),
 				))
 			}
 

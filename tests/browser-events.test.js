@@ -652,7 +652,7 @@ test('a delayed login refresh displays recovery status; Stop cancels the followi
     h.value('event-id-input', 121);
     const running = h.context.startAutoEvent();
     await flush();
-    assert.match(h.nodes.get('event-run-status').textContent, /Đang đăng nhập lại.*20 giây/);
+    assert.match(h.nodes.get('event-run-status').textContent, /Đang đăng nhập lại/);
     login.resolve(new Response('{}', { status: 503 }));
     await flush();
     assert.match(h.nodes.get('event-run-status').textContent, /thử lại sau/);

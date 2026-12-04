@@ -12,6 +12,7 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -57,6 +58,29 @@ func (r *PortalResponse) Unauthorized() bool {
 // RequestPortal bounds every attempt (including response-body reads), and allows Stop to cancel it.
 // Retry policy belongs to the worker, rather than the HTTP transport or the request handler.
 func RequestPortal(ctx context.Context, client *http.Client, method, endpoint string, data interface{}, token string) (*PortalResponse, error) {
+	// Login cần token Turnstile mới. Giải trước khi bắt đầu timeout 15s của Portal,
+	// vì dịch vụ giải có thể mất 30-60 giây.
+	var turnstileToken string
+	var turnstileUserAgent string
+	if method == http.MethodPost && endpoint == "/user/login" && config.TurnstileConfigured() {
+		solved, err := SolveTurnstile(ctx)
+		if err != nil {
+			return nil, err
+		}
+		turnstileToken = solved.Token
+		turnstileUserAgent = solved.UserAgent
+	}
+
+	// Nếu Portal kiểm tra remoteip, token và request login phải cùng IP.
+	// Go dùng chung proxy cho lúc giải và lúc login khi client hiện tại chưa có proxy.
+	if endpoint == "/user/login" && config.TurnstileLoginProxy() != "" && canApplyPeakProxy(client) {
+		proxyClient, err := NewHTTPClientWithProxy(config.TurnstileLoginProxy())
+		if err != nil {
+			return nil, fmt.Errorf("cấu hình proxy Turnstile không hợp lệ: %w", err)
+		}
+		client = proxyClient
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, config.RequestTimeout)
 	defer cancel()
 	var body io.Reader
@@ -69,17 +93,34 @@ func RequestPortal(ctx context.Context, client *http.Client, method, endpoint st
 	} else if method == http.MethodPost {
 		body = strings.NewReader("{}")
 	}
-	req, err := http.NewRequestWithContext(ctx, method, config.PortalBaseURL+endpoint, body)
+	targetURL := config.PortalBaseURL + endpoint
+	if endpoint == "/user/login" {
+		separator := "?"
+		if strings.Contains(targetURL, "?") {
+			separator = "&"
+		}
+		targetURL += separator + "g-recaptcha-response=" + url.QueryEscape(FakeCaptcha())
+	}
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, body)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", config.UserAgent)
+	// SolverCF có thể gắn token với User-Agent lúc giải; dùng đúng UA đó.
+	// Peak không trả UA nên giữ UA mặc định của server.
+	userAgent := config.UserAgent
+	if turnstileUserAgent != "" {
+		userAgent = turnstileUserAgent
+	}
+	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/json, text/plain, */*")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", config.PortalOrigin)
 	req.Header.Set("Referer", config.PortalOrigin+"/")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if turnstileToken != "" {
+		req.Header.Set("X-Turnstile-Token", turnstileToken)
 	}
 	response, err := client.Do(req)
 	if err != nil {
@@ -101,6 +142,14 @@ func RequestPortal(ctx context.Context, client *http.Client, method, endpoint st
 		result.RetryAfter = min(max(time.Until(until), 0), 5*time.Minute)
 	}
 	return result, nil
+}
+
+func canApplyPeakProxy(client *http.Client) bool {
+	if client == nil || client.Transport == nil {
+		return true
+	}
+	transport, ok := client.Transport.(*http.Transport)
+	return ok && transport.Proxy == nil
 }
 
 func WaitContext(ctx context.Context, delay time.Duration) bool {
@@ -156,6 +205,12 @@ func (p *portalSession) Do(ctx context.Context, method, endpoint string, data in
 			response, err := RequestPortal(ctx, p.client, http.MethodPost, "/user/login", p.credentials, "")
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
+			}
+			// Lỗi giải Turnstile không phải lỗi mạng tạm thời: đừng retry liên tục
+			// (mỗi lần retry sẽ tốn thêm credit Peak).
+			if errors.Is(err, ErrTurnstileSolve) || errors.Is(err, ErrTurnstileKeyMissing) {
+				p.log("❌ Không giải được Turnstile: "+err.Error(), "error")
+				return nil, err
 			}
 			if err != nil || response.Temporary() {
 				if !p.backoff(ctx, response, "Đăng nhập lại") {

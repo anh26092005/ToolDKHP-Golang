@@ -181,6 +181,9 @@ test('20 logged-in users start one registration each at the same scheduled time'
     try {
         global.fetch = async (url, options) => {
             const target = new URL(url);
+            if (target.hostname === 'api.peak.fo') {
+                return new Response(JSON.stringify({ success: true, data: { token: '1.TEST.TOKEN' } }));
+            }
             if (target.pathname.endsWith('/user/login')) {
                 const credentials = JSON.parse(Buffer.from(options.body).toString());
                 return new Response(JSON.stringify({ success: true, token: `token-${credentials.username}` }));
@@ -205,7 +208,7 @@ test('20 logged-in users start one registration each at the same scheduled time'
                 localStorage: { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) },
                 window: { location: {} }, AbortSignal, Response, console,
                 btoa, atob, encodeURIComponent, decodeURIComponent, escape, unescape,
-                fetch: async (url, options) => onRequest({ request: new Request('https://example.workers.dev' + url, options), params: { path: url.slice('/api/'.length).split('/') }, env: {} })
+                fetch: async (url, options) => onRequest({ request: new Request('https://example.workers.dev' + url, options), params: { path: url.slice('/api/'.length).split('/') }, env: { PEAK_API_KEY: 'pk_test' } })
             };
             vm.createContext(context);
             vm.runInContext(apiSource + '\nthis.client = api;', context);

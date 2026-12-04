@@ -67,6 +67,7 @@ func NewHTTPClientWithProxy(proxyURL string) (*http.Client, error) {
 		IdleConnTimeout:       120 * time.Second,
 		TLSHandshakeTimeout:   5 * time.Second,
 		ResponseHeaderTimeout: config.RequestTimeout,
+		ExpectContinueTimeout: 1 * time.Second,
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: false,
 		},

@@ -12,6 +12,7 @@ import (
 	"context"
 	"dkhp-backend/config"
 	"dkhp-backend/handlers"
+	"dkhp-backend/services"
 	"fmt"
 	"log"
 	"net/http"
@@ -56,6 +57,9 @@ func setupRouter() *gin.Engine {
 		)
 	}))
 
+	// Timing middleware có cấu trúc (mặc định tắt, bật bằng ENABLE_TIMING_LOG=1)
+	r.Use(services.TimingMiddleware())
+
 	// CORS middleware
 	r.Use(func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
@@ -77,9 +81,13 @@ func setupRouter() *gin.Engine {
 	// ===== Static Files =====
 	// Phục vụ thư mục /public từ thư mục cha (nơi chứa Node.js project)
 	publicDir := findPublicDir()
-	r.Static("/css", filepath.Join(publicDir, "css"))
-	r.Static("/js", filepath.Join(publicDir, "js"))
-	r.Static("/images", filepath.Join(publicDir, "images"))
+	staticCache := func(c *gin.Context) {
+		c.Header("Cache-Control", "public, max-age=3600")
+		c.Next()
+	}
+	r.Group("/css", staticCache).Static("/", filepath.Join(publicDir, "css"))
+	r.Group("/js", staticCache).Static("/", filepath.Join(publicDir, "js"))
+	r.Group("/images", staticCache).Static("/", filepath.Join(publicDir, "images"))
 
 	// ===== API Routes =====
 
@@ -187,8 +195,10 @@ func runSingleServer(port int) {
 	addr := fmt.Sprintf("0.0.0.0:%d", port)
 
 	srv := &http.Server{
-		Addr:    addr,
-		Handler: router,
+		Addr:              addr,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	// Graceful shutdown
@@ -204,6 +214,11 @@ func runSingleServer(port int) {
 		}
 	}()
 
+	if config.TurnstileConfigured() {
+		log.Printf("🔐 Turnstile provider: %s (đã cấu hình key)", config.TurnstileProvider())
+	} else {
+		log.Printf("⚠️ Turnstile provider: %s (chưa cấu hình key)", config.TurnstileProvider())
+	}
 	log.Printf("✅ ĐKHP Tool - một cổng: http://localhost:%d", port)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("❌ Lỗi khởi động server port %d: %v", port, err)

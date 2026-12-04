@@ -16,3 +16,15 @@ func TestRemovedAdminAndKeyRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticAssetsSetCacheControlHeader(t *testing.T) {
+	router := setupRouter()
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/css/style.css", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /css/style.css, got %d", response.Code)
+	}
+	if got := response.Header().Get("Cache-Control"); got != "public, max-age=3600" {
+		t.Fatalf("Cache-Control = %q, want %q", got, "public, max-age=3600")
+	}
+}

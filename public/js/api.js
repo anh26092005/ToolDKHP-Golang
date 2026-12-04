@@ -17,6 +17,8 @@ class ApiClient {
         this._needsRelogin = false;
         // The Go upstream attempt is bounded at 15s; allow it time to return its timeout response.
         this.requestTimeoutMs = 20000;
+        // Login also solves Turnstile via Peak before calling the Portal, which can take 30-60s.
+        this.loginTimeoutMs = 120000;
         this._lastActivityAt = 0;
         this._keepAliveTimer = null;
         this._keepAliveRunning = false;
@@ -58,7 +60,7 @@ class ApiClient {
 
     async tryAutoRelogin(shouldContinue = null, onProgress = null) {
         if (shouldContinue && !shouldContinue()) return false;
-        if (onProgress) onProgress('Đang đăng nhập lại — mỗi yêu cầu tối đa 20 giây...');
+        if (onProgress) onProgress('Đang đăng nhập lại — đang giải Turnstile, có thể mất 30-60 giây...');
         if (this._reloginPromise) {
             return await this._reloginPromise;
         }
@@ -76,7 +78,7 @@ class ApiClient {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     credentials: 'include',
-                    signal: AbortSignal.timeout(this.requestTimeoutMs),
+                    signal: AbortSignal.timeout(this.loginTimeoutMs),
                     body: JSON.stringify({
                         username: creds.username,
                         password: creds.password
@@ -191,11 +193,12 @@ class ApiClient {
             requestBody = JSON.stringify(data);
         }
 
+        const timeoutMs = endpoint === '/user/login' ? this.loginTimeoutMs : this.requestTimeoutMs;
         const options = {
             method: requestMethod,
             headers,
             credentials: 'include',
-            signal: AbortSignal.timeout(this.requestTimeoutMs)
+            signal: AbortSignal.timeout(timeoutMs)
         };
         if (requestBody) {
             options.body = requestBody;

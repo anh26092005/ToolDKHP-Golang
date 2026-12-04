@@ -4,18 +4,26 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"dkhp-backend/config"
 	"dkhp-backend/models"
 	"dkhp-backend/services"
 	"fmt"
 	"html"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+// hcmLocation được nạp một lần thay vì gọi time.LoadLocation trong từng vòng lặp render log.
+var hcmLocation = func() *time.Location {
+	if loc, err := time.LoadLocation("Asia/Ho_Chi_Minh"); err == nil {
+		return loc
+	}
+	return time.FixedZone("ICT", 7*3600)
+}()
 
 // PostRegisterMain đăng ký lớp học phần chính
 // POST /api/registration/main
@@ -50,18 +58,26 @@ func DeleteCancelRegistration(c *gin.Context) {
 		return
 	}
 
-	url := fmt.Sprintf("%s/dkhp/huyDangKy?idDangKy=%s", config.PortalBaseURL, idDangKy)
-	req, _ := http.NewRequest("DELETE", url, nil)
-	setPortalHeaders(req, token)
-
-	resp, err := services.DefaultClient.Do(req)
+	targetURL := fmt.Sprintf("%s/dkhp/huyDangKy?idDangKy=%s", config.PortalBaseURL, idDangKy)
+	result, err := services.DoUpstream(
+		c.Request.Context(),
+		services.DefaultClient,
+		config.RequestTimeout,
+		services.RetryConfig{MaxRetries: 0},
+		func(attemptCtx context.Context) (*http.Request, error) {
+			req, err := http.NewRequestWithContext(attemptCtx, http.MethodDelete, targetURL, nil)
+			if err != nil {
+				return nil, err
+			}
+			setPortalHeaders(req, token)
+			return req, nil
+		},
+	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Lỗi kết nối"})
 		return
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	c.Data(resp.StatusCode, "application/json; charset=utf-8", body)
+	c.Data(result.StatusCode, "application/json; charset=utf-8", result.Body)
 }
 
 // PostAutoStart bắt đầu tiến trình đăng ký tự động trên server
@@ -214,15 +230,20 @@ func GetAutoStatus(c *gin.Context) {
 	logs := session.DrainLogs()
 
 	session.Mu.Lock()
+	status := session.Status
+	result := session.Result
+	pending := append([]string(nil), session.PendingClassIDs...)
+	successful := append([]string(nil), session.SuccessfulClassIDs...)
+	session.Mu.Unlock()
+
 	c.JSON(http.StatusOK, gin.H{
 		"success":            true,
-		"status":             session.Status,
-		"result":             session.Result,
-		"pendingClassIds":    session.PendingClassIDs,
-		"successfulClassIds": session.SuccessfulClassIDs,
+		"status":             status,
+		"result":             result,
+		"pendingClassIds":    pending,
+		"successfulClassIds": successful,
 		"logs":               logs,
 	})
-	session.Mu.Unlock()
 }
 
 // PostAutoStop dừng tiến trình đăng ký tự động
@@ -395,14 +416,13 @@ func GetViewLogs(c *gin.Context) {
 
 			// Logs
 			if len(session.AllLogs) > 0 {
-				for _, log := range session.AllLogs {
-					t, _ := time.Parse(time.RFC3339Nano, log.Time)
-					loc, _ := time.LoadLocation("Asia/Ho_Chi_Minh")
-					timeStr := t.In(loc).Format("15:04:05")
+				for _, logEntry := range session.AllLogs {
+					t, _ := time.Parse(time.RFC3339Nano, logEntry.Time)
+					timeStr := t.In(hcmLocation).Format("15:04:05")
 					htmlBuilder.WriteString(fmt.Sprintf(`<div class="log-%s">[%s] %s</div>`,
-						html.EscapeString(log.Type),
+						html.EscapeString(logEntry.Type),
 						timeStr,
-						html.EscapeString(log.Message),
+						html.EscapeString(logEntry.Message),
 					))
 				}
 			} else {
@@ -483,16 +503,24 @@ func proxyRegistration(c *gin.Context, baseURL string) {
 		classID = fmt.Sprintf("%v", id)
 	}
 
-	url := fmt.Sprintf("%s?idLopHocPhan=%s", baseURL, classID)
-	req, _ := http.NewRequest("POST", url, bytes.NewReader([]byte("{}")))
-	setPortalHeaders(req, token)
-
-	resp, err := services.DefaultClient.Do(req)
+	targetURL := fmt.Sprintf("%s?idLopHocPhan=%s", baseURL, classID)
+	result, err := services.DoUpstream(
+		c.Request.Context(),
+		services.DefaultClient,
+		config.RequestTimeout,
+		services.RetryConfig{MaxRetries: 0},
+		func(attemptCtx context.Context) (*http.Request, error) {
+			req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, targetURL, bytes.NewReader([]byte("{}")))
+			if err != nil {
+				return nil, err
+			}
+			setPortalHeaders(req, token)
+			return req, nil
+		},
+	)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Lỗi kết nối"})
 		return
 	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
-	c.Data(resp.StatusCode, "application/json; charset=utf-8", respBody)
+	c.Data(result.StatusCode, "application/json; charset=utf-8", result.Body)
 }

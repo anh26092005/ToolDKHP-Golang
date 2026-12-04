@@ -99,12 +99,98 @@ http://localhost:3000
 ```
 Server chỉ mở **một cổng**. Đặt `PORT` trước khi chạy nếu cần dùng cổng khác.
 
+#### Tùy chọn đo độ trễ & retry upstream (Go backend)
+- `ENABLE_TIMING_LOG=1` *(mặc định tắt)*: bật middleware log JSON có cấu trúc (`total_ms`, `upstream_ms`, `json_ms`, `route_type`, `status`, `bytes`) cho từng HTTP request.
+- `UPSTREAM_RETRY_MAX` *(mặc định `2`, tối đa `5`)*: số lần retry tự động (chỉ áp dụng cho method idempotent `GET`/`HEAD`/`OPTIONS` khi gặp lỗi mạng tạm thời hoặc HTTP 408/429/5xx).
+- `UPSTREAM_RETRY_BASE_MS` *(mặc định `150`)* và `UPSTREAM_RETRY_MAX_MS` *(mặc định `1000`)*: cấu hình exponential backoff có jitter giữa các lần retry.
+
 ### 5. Triển khai Cloudflare
 Worker được cấu hình tại `wrangler.toml`, entrypoint `cloudflare-entry.js`:
 ```powershell
 wrangler deploy
 ```
 Cloudflare phục vụ giao diện và gateway JavaScript; tiến trình tự động chạy trong tab người dùng. Chi tiết backend Go và cơ chế phục hồi: [HUONG_DAN_GOLANG.md](./HUONG_DAN_GOLANG.md).
+
+### 6. Cấu hình Turnstile (SolverCF hoặc Peak)
+
+Portal UT yêu cầu header `X-Turnstile-Token` khi gọi `/api/v1/user/login`. Backend
+(Go, Vercel và Cloudflare Function) tự giải Turnstile rồi gắn token vào header —
+không cần mở trình duyệt.
+
+Có thể dùng **SolverCF** hoặc **Peak**. Nếu có `SOLVERCF_CLIENT_KEY`, backend tự
+chọn SolverCF; muốn ép dùng Peak thì đặt `TURNSTILE_PROVIDER=peak`.
+
+#### Cách A — SolverCF (có free trial)
+
+1. Đăng ký tại https://solvercf.com và lấy **Client Key** ở
+   https://solvercf.com/dashboard.
+2. Đặt biến môi trường cho nơi chạy backend:
+
+   **Go local:** thêm vào `go-backend/.env`:
+   ```dotenv
+   TURNSTILE_PROVIDER=solvercf
+   SOLVERCF_CLIENT_KEY=...
+   ```
+
+   **Render / Fly / VPS / Docker:** thêm `SOLVERCF_CLIENT_KEY` vào Environment
+   Variables (và `TURNSTILE_PROVIDER=solvercf` nếu muốn chắc chắn).
+
+   **Vercel:** Project Settings → Environment Variables → `SOLVERCF_CLIENT_KEY`.
+
+   **Cloudflare Pages/Worker:**
+   ```powershell
+   wrangler secret put SOLVERCF_CLIENT_KEY
+   ```
+   (và đặt `TURNSTILE_PROVIDER=solvercf` trong Variables nếu cần).
+
+3. SolverCF trả token kèm `userAgent`; backend tự gửi đúng `User-Agent` khi login.
+   Không cần cấu hình thêm.
+
+#### Cách B — Peak
+
+1. Lấy Peak API key tại https://peak.fo — key dạng `pk_...`.
+2. Đặt `PEAK_API_KEY` như trên.
+3. Nếu Peak báo `insufficient_balance`, nạp credit hoặc chuyển sang SolverCF.
+
+#### File local (đã gitignore, không commit)
+- `go-backend/.env` cho backend Go (tự nạp khi khởi động).
+- `.env.local` cho `vercel dev`.
+- `.dev.vars` cho `wrangler dev`.
+
+#### Biến tùy chọn
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `TURNSTILE_PROVIDER` | tự chọn | `solvercf` hoặc `peak` |
+| `TURNSTILE_SITEKEY` | `0x4AAAAAAGd32OKhCqk1NV_D` | sitekey của Portal |
+| `TURNSTILE_PAGE_URL` | `https://portal.ut.edu.vn/` | URL trang chứa widget |
+| `TURNSTILE_ACTION` | (trống) | action của widget (chỉ Peak) |
+| `TURNSTILE_CDATA` | (trống) | cdata của widget (chỉ Peak) |
+| `SOLVERCF_CLIENT_KEY` | (trống) | client key SolverCF |
+| `SOLVERCF_BASE_URL` | `https://solvercf.com` | endpoint SolverCF |
+| `SOLVERCF_TIMEOUT_SECONDS` | `90` | timeout giải bên Go |
+| `SOLVERCF_TIMEOUT_MS` | `60000` (Vercel) / `20000` (Cloudflare) | timeout giải bên JS |
+| `SOLVERCF_PROXY` | (trống) | proxy cho SolverCF, dạng `host:port[:user:pass]` |
+| `SOLVERCF_POLL_MS` | `1500` | chu kỳ poll (chủ yếu để test) |
+| `PEAK_SOLVE_URL` | `https://api.peak.fo/solve` | endpoint Peak |
+| `PEAK_PROXY` | (trống) | proxy truyền cho Peak khi giải |
+| `PEAK_TIMEOUT_SECONDS` | `90` | timeout giải bên Go |
+| `PEAK_TIMEOUT_MS` | `60000` (Vercel) / `20000` (Cloudflare) | timeout giải bên JS |
+
+Lưu ý:
+- Token Turnstile chỉ dùng **một lần** (~5 phút); mỗi lần login/auto-relogin sẽ tốn
+  thêm credit/lượt free trial. JWT sau login dùng ~30 ngày.
+- Không commit `PEAK_API_KEY` hay `SOLVERCF_CLIENT_KEY` vào repo. Nếu key lộ, hãy
+  thu hồi/tạo key mới.
+- Nếu backend thiếu key, API login trả lỗi rõ ràng (503) thay vì 403 khó hiểu.
+- SolverCF có free trial (số lượt/thời hạn có thể đổi; xem
+  https://solvercf.com/free-trial). Hết trial thì nạp tiền ở Dashboard → Deposit.
+- Nếu Portal bật kiểm tra `remoteip`, token và request login phải cùng IP.
+  Với Go, đặt `SOLVERCF_PROXY` (hoặc `PEAK_PROXY`) để backend dùng cùng proxy cho
+  cả lúc giải và lúc login. Vercel/Cloudflare không hỗ trợ proxy tùy ý cho `fetch`,
+  nên khi gặp 403 hãy chuyển login sang backend Go.
+- Vercel Hobby có thể giới hạn thời gian function thấp hơn 60 giây. Nếu login bị
+  timeout, hãy dùng backend Go/Cloudflare hoặc nâng `maxDuration` (gói Pro).
 
 ---
 

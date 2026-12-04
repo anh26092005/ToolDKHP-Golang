@@ -38,22 +38,123 @@ test('nested rewritten API routes reach the handler', async () => {
     assert.deepEqual(res.body, { required: false });
 });
 
-test('login and profile forward credentials and bearer token to Portal', async () => {
+test('login and profile forward credentials, Turnstile token and bearer token to Portal', async () => {
     const calls = [];
+    const previousKey = process.env.PEAK_API_KEY;
+    const previousProvider = process.env.TURNSTILE_PROVIDER;
+    const previousSolverKey = process.env.SOLVERCF_CLIENT_KEY;
+    process.env.PEAK_API_KEY = 'pk_test';
+    process.env.TURNSTILE_PROVIDER = 'peak';
+    delete process.env.SOLVERCF_CLIENT_KEY;
     global.fetch = async (url, options) => {
-        calls.push({ url, options });
-        return new Response(JSON.stringify(url.endsWith('/user/login')
+        calls.push({ url: String(url), options });
+        if (String(url).includes('api.peak.fo')) {
+            return new Response(JSON.stringify({ success: true, data: { token: '1.TEST.TOKEN' } }));
+        }
+        return new Response(JSON.stringify(String(url).includes('/user/login')
             ? { success: true, token: 'abc' }
             : { success: true, body: { hoTen: 'Nguyễn An' } }));
     };
-    const login = await request('/api/user/login', 'POST', { username: 'sv', password: 'pw' });
-    assert.equal(login.body.token, 'abc');
-    assert.equal(calls[0].url, 'https://portal.ut.edu.vn/api/v1/user/login');
-    assert.deepEqual(JSON.parse(calls[0].options.body), { username: 'sv', password: 'pw' });
-    const profile = await request('/api/user/getSummaryProfile', 'GET', null, 'Bearer abc');
-    assert.equal(profile.body.body.hoTen, 'Nguyễn An');
-    assert.equal(calls[1].options.headers.Authorization, 'Bearer abc');
-    assert.equal((await request('/api/user/getSummaryProfile')).statusCode, 401);
+    try {
+        const login = await request('/api/user/login', 'POST', { username: 'sv', password: 'pw' });
+        assert.equal(login.body.token, 'abc');
+
+        const loginCall = calls.find(call => call.url.includes('/user/login'));
+        assert.ok(loginCall, 'login request was not sent');
+        assert.match(loginCall.url, /g-recaptcha-response=[A-Za-z0-9]{32}/);
+        assert.equal(loginCall.options.headers['X-Turnstile-Token'], '1.TEST.TOKEN');
+        assert.deepEqual(JSON.parse(loginCall.options.body), { username: 'sv', password: 'pw' });
+
+        const profile = await request('/api/user/getSummaryProfile', 'GET', null, 'Bearer abc');
+        assert.equal(profile.body.body.hoTen, 'Nguyễn An');
+        const profileCall = calls.find(call => call.url.includes('/getSummaryProfile'));
+        assert.equal(profileCall.options.headers.Authorization, 'Bearer abc');
+        assert.equal((await request('/api/user/getSummaryProfile')).statusCode, 401);
+    } finally {
+        if (previousKey === undefined) delete process.env.PEAK_API_KEY;
+        else process.env.PEAK_API_KEY = previousKey;
+        if (previousProvider === undefined) delete process.env.TURNSTILE_PROVIDER;
+        else process.env.TURNSTILE_PROVIDER = previousProvider;
+        if (previousSolverKey === undefined) delete process.env.SOLVERCF_CLIENT_KEY;
+        else process.env.SOLVERCF_CLIENT_KEY = previousSolverKey;
+    }
+});
+
+test('login explains when the server has no PEAK_API_KEY', async () => {
+    const previousKey = process.env.PEAK_API_KEY;
+    const previousProvider = process.env.TURNSTILE_PROVIDER;
+    const previousSolverKey = process.env.SOLVERCF_CLIENT_KEY;
+    delete process.env.PEAK_API_KEY;
+    process.env.TURNSTILE_PROVIDER = 'peak';
+    delete process.env.SOLVERCF_CLIENT_KEY;
+    let called = false;
+    global.fetch = async () => { called = true; return new Response('{}'); };
+    try {
+        const res = await request('/api/user/login', 'POST', { username: 'sv', password: 'pw' });
+        assert.equal(res.statusCode, 503);
+        assert.match(res.body.message, /PEAK_API_KEY/);
+        assert.equal(called, false);
+    } finally {
+        if (previousKey !== undefined) process.env.PEAK_API_KEY = previousKey;
+        if (previousProvider === undefined) delete process.env.TURNSTILE_PROVIDER;
+        else process.env.TURNSTILE_PROVIDER = previousProvider;
+        if (previousSolverKey === undefined) delete process.env.SOLVERCF_CLIENT_KEY;
+        else process.env.SOLVERCF_CLIENT_KEY = previousSolverKey;
+    }
+});
+
+test('login uses SolverCF token and matching User-Agent', async () => {
+    const calls = [];
+    const previous = {
+        peak: process.env.PEAK_API_KEY,
+        provider: process.env.TURNSTILE_PROVIDER,
+        solverKey: process.env.SOLVERCF_CLIENT_KEY,
+        base: process.env.SOLVERCF_BASE_URL,
+        poll: process.env.SOLVERCF_POLL_MS
+    };
+    delete process.env.PEAK_API_KEY;
+    process.env.TURNSTILE_PROVIDER = 'solvercf';
+    process.env.SOLVERCF_CLIENT_KEY = 'ck_test';
+    process.env.SOLVERCF_BASE_URL = 'https://solvercf.test';
+    process.env.SOLVERCF_POLL_MS = '10';
+    global.fetch = async (url, options) => {
+        calls.push({ url: String(url), options });
+        if (String(url).includes('solvercf.test/token/extension/createTask')) {
+            return new Response(JSON.stringify({ errorId: 0, taskId: 'task-1', status: 'created' }));
+        }
+        if (String(url).includes('solvercf.test/token/extension/getTaskResult')) {
+            return new Response(JSON.stringify({
+                errorId: 0,
+                status: 'ready',
+                solution: { token: '1.SOLVER.TOKEN', userAgent: 'UA-SOLVER' }
+            }));
+        }
+        if (String(url).includes('/user/login')) {
+            return new Response(JSON.stringify({ success: true, token: 'abc' }));
+        }
+        throw new Error(`unexpected URL ${url}`);
+    };
+    try {
+        const login = await request('/api/user/login', 'POST', { username: 'sv', password: 'pw' });
+        assert.equal(login.body.token, 'abc');
+
+        const createCall = calls.find(call => call.url.includes('/token/extension/createTask'));
+        assert.ok(createCall, 'SolverCF createTask was not called');
+        const createBody = JSON.parse(createCall.options.body);
+        assert.equal(createBody.clientKey, 'ck_test');
+        assert.equal(createBody.task.type, 'TurnstileTask');
+        assert.ok(createBody.task.websiteUrl && createBody.task.websiteKey);
+
+        const loginCall = calls.find(call => call.url.includes('/user/login'));
+        assert.equal(loginCall.options.headers['X-Turnstile-Token'], '1.SOLVER.TOKEN');
+        assert.equal(loginCall.options.headers['User-Agent'], 'UA-SOLVER');
+    } finally {
+        if (previous.peak === undefined) delete process.env.PEAK_API_KEY; else process.env.PEAK_API_KEY = previous.peak;
+        if (previous.provider === undefined) delete process.env.TURNSTILE_PROVIDER; else process.env.TURNSTILE_PROVIDER = previous.provider;
+        if (previous.solverKey === undefined) delete process.env.SOLVERCF_CLIENT_KEY; else process.env.SOLVERCF_CLIENT_KEY = previous.solverKey;
+        if (previous.base === undefined) delete process.env.SOLVERCF_BASE_URL; else process.env.SOLVERCF_BASE_URL = previous.base;
+        if (previous.poll === undefined) delete process.env.SOLVERCF_POLL_MS; else process.env.SOLVERCF_POLL_MS = previous.poll;
+    }
 });
 
 test('gateway preserves method, query, body, token, UTF-8 and status', async () => {

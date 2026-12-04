@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"dkhp-backend/config"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -46,48 +48,55 @@ func ProxyHandler(c *gin.Context) {
 	log.Printf("Proxying %s %s", method, targetURL)
 
 	// Read request body
-	var bodyReader io.Reader
+	var bodyBytes []byte
 	if c.Request.Body != nil {
-		bodyBytes, _ := io.ReadAll(c.Request.Body)
-		if len(bodyBytes) > 0 {
-			bodyReader = bytes.NewReader(bodyBytes)
+		var readErr error
+		bodyBytes, readErr = io.ReadAll(c.Request.Body)
+		if readErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Lỗi đọc request body"})
+			return
 		}
 	}
 
-	req, err := http.NewRequestWithContext(c.Request.Context(), method, targetURL, bodyReader)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Lỗi tạo request"})
-		return
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	if method == "POST" || method == "PUT" {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	resp, err := services.DefaultClient.Do(req)
+	result, err := services.DoUpstream(
+		c.Request.Context(),
+		services.DefaultClient,
+		config.RequestTimeout,
+		services.DefaultRetryConfig(),
+		func(attemptCtx context.Context) (*http.Request, error) {
+			var bodyReader io.Reader
+			if len(bodyBytes) > 0 {
+				bodyReader = bytes.NewReader(bodyBytes)
+			}
+			req, err := http.NewRequestWithContext(attemptCtx, method, targetURL, bodyReader)
+			if err != nil {
+				return nil, err
+			}
+			for k, v := range headers {
+				req.Header.Set(k, v)
+			}
+			if method == "POST" || method == "PUT" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			return req, nil
+		},
+	)
 	if err != nil {
 		sendPortalConnectionError(c, err, false)
 		return
 	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		sendPortalConnectionError(c, err, false)
-		return
-	}
-	if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
+	if retryAfter := result.Header.Get("Retry-After"); retryAfter != "" {
 		c.Header("Retry-After", retryAfter)
 	}
-	c.Data(resp.StatusCode, "application/json; charset=utf-8", respBody)
+	c.Data(result.StatusCode, "application/json; charset=utf-8", result.Body)
 }
 
 // GatewayHandler xử lý endpoint /api/gateway (obfuscated proxy)
 // Frontend gửi payload mã hóa base64, server giải mã rồi proxy, sau đó mã hóa response trả về
 // POST /api/gateway
 func GatewayHandler(c *gin.Context) {
+	tracker := services.TimingFromContext(c.Request.Context())
+	jsonStart := time.Now()
 	var body map[string]interface{}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid gateway payload"})
@@ -106,6 +115,7 @@ func GatewayHandler(c *gin.Context) {
 			return
 		}
 	}
+	tracker.AddJSON(time.Since(jsonStart))
 
 	method, _ := body["method"].(string)
 	if method == "" {
@@ -141,43 +151,54 @@ func GatewayHandler(c *gin.Context) {
 	}
 	targetURL := config.PortalBaseURL + endpoint
 
-	var bodyReader io.Reader
+	var dataBytes []byte
 	if data != nil {
-		dataBytes, _ := json.Marshal(data)
-		bodyReader = bytes.NewReader(dataBytes)
+		marshalStart := time.Now()
+		var err error
+		dataBytes, err = json.Marshal(data)
+		tracker.AddJSON(time.Since(marshalStart))
+		if err != nil {
+			sendGatewayError(c, http.StatusBadRequest, "Invalid gateway data")
+			return
+		}
 	}
 
-	req, err := http.NewRequestWithContext(c.Request.Context(), method, targetURL, bodyReader)
-	if err != nil {
-		sendGatewayError(c, http.StatusInternalServerError, "Lỗi tạo request")
-		return
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	if method == "POST" || method == "PUT" {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	resp, err := services.DefaultClient.Do(req)
+	result, err := services.DoUpstream(
+		c.Request.Context(),
+		services.DefaultClient,
+		config.RequestTimeout,
+		services.DefaultRetryConfig(),
+		func(attemptCtx context.Context) (*http.Request, error) {
+			var bodyReader io.Reader
+			if len(dataBytes) > 0 {
+				bodyReader = bytes.NewReader(dataBytes)
+			}
+			req, err := http.NewRequestWithContext(attemptCtx, method, targetURL, bodyReader)
+			if err != nil {
+				return nil, err
+			}
+			for k, v := range headers {
+				req.Header.Set(k, v)
+			}
+			if method == "POST" || method == "PUT" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			return req, nil
+		},
+	)
 	if err != nil {
 		sendPortalConnectionError(c, err, true)
 		return
 	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		sendPortalConnectionError(c, err, true)
-		return
-	}
-	if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
+	if retryAfter := result.Header.Get("Retry-After"); retryAfter != "" {
 		c.Header("Retry-After", retryAfter)
 	}
 
 	// Encode response as base64
-	encoded := base64.StdEncoding.EncodeToString(respBody)
-	c.JSON(resp.StatusCode, gin.H{"r": encoded})
+	encodeStart := time.Now()
+	encoded := base64.StdEncoding.EncodeToString(result.Body)
+	tracker.AddJSON(time.Since(encodeStart))
+	c.JSON(result.StatusCode, gin.H{"r": encoded})
 }
 
 // sendGatewayError gửi lỗi dạng gateway (base64-encoded)
