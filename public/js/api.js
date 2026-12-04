@@ -17,6 +17,11 @@ class ApiClient {
         this._needsRelogin = false;
         // The Go upstream attempt is bounded at 15s; allow it time to return its timeout response.
         this.requestTimeoutMs = 20000;
+        this._lastActivityAt = 0;
+        this._keepAliveTimer = null;
+        this._keepAliveRunning = false;
+        this.sessionKeepAliveIntervalMs = 210000; // 3.5 phút neo giữ phiên
+        this.preOpenWarmupMs = 45000; // 45 giây kiểm tra chốt trước giờ mở cổng
 
         // Auto register state
         this.autoRegisterRunning = false;
@@ -266,6 +271,7 @@ class ApiClient {
                     return this.recoverUnauthorized(method, endpoint, data, isRetry, shouldContinue, onProgress, sentToken);
                 }
                 if (!response.ok) return { ...result, success: false, statusCode: response.status };
+                this._lastActivityAt = Date.now();
                 return result;
             } catch (err) {
                 return {
@@ -325,8 +331,25 @@ class ApiClient {
         return loginResult;
     }
 
-    async loginWithToken(token) {
-        // Đăng nhập trực tiếp bằng token Bearer
+    normalizeBearerToken(rawToken) {
+        return String(rawToken ?? '')
+            .trim()
+            .replace(/^["']+|["']+$/g, '')
+            .replace(/^Bearer\s+/i, '')
+            .trim();
+    }
+
+    async loginWithToken(rawToken) {
+        const token = this.normalizeBearerToken(rawToken);
+        if (!token) {
+            return {
+                success: false,
+                message: 'Vui lòng nhập Bearer Token hợp lệ'
+            };
+        }
+
+        // Đăng nhập trực tiếp bằng token Bearer (xóa credentials mật khẩu cũ để tránh dùng nhầm khi token hết hạn)
+        this.clearCredentials();
         this.token = token;
         this._needsRelogin = false;
         this._reloginError = null;
@@ -335,6 +358,7 @@ class ApiClient {
         const profileResult = await this.request('GET', '/user/getSummaryProfile');
         if (profileResult.success !== false && profileResult.body) {
             this.studentInfo = profileResult.body;
+            this._lastActivityAt = Date.now();
             localStorage.setItem('dkhp_student', JSON.stringify(this.studentInfo));
             return {
                 success: true,
@@ -358,13 +382,82 @@ class ApiClient {
     }
 
     clearSession() {
+        this.stopSessionKeepAlive();
         this.token = null;
         this.studentInfo = null;
         this._needsRelogin = false;
         this._reloginError = null;
+        this._lastActivityAt = 0;
         localStorage.removeItem('dkhp_token');
         localStorage.removeItem('dkhp_student');
         window.location.href = '/';
+    }
+
+    async keepAliveSession(shouldContinue = null, onProgress = null) {
+        if (shouldContinue && !shouldContinue()) {
+            return { success: false, isCancelled: true, message: 'Đã dừng yêu cầu' };
+        }
+        if (!this.token) {
+            if (await this.tryAutoRelogin(shouldContinue, onProgress)) {
+                this._lastActivityAt = Date.now();
+                return { success: true, refreshed: true, message: 'Đã tự động đăng nhập lại và làm mới phiên' };
+            }
+            return {
+                success: false,
+                isUnauthorized: true,
+                message: 'Phiên chưa sẵn sàng; vui lòng đăng nhập lại.',
+                ...this._reloginError
+            };
+        }
+        const tokenBefore = this.token;
+        const result = await this.request('GET', '/dkhp/getHocPhanHocMoi?idDot=0', null, false, shouldContinue, onProgress);
+        if (result.isCancelled) return result;
+        if (result.success !== false) {
+            this._lastActivityAt = Date.now();
+            const refreshed = !!this.token && this.token !== tokenBefore;
+            return {
+                success: true,
+                refreshed,
+                message: refreshed ? 'Phiên hết hạn — đã tự động đăng nhập lại thành công' : 'Phiên đăng nhập đang hoạt động ổn định'
+            };
+        }
+        return result;
+    }
+
+    startSessionKeepAlive(intervalMs = this.sessionKeepAliveIntervalMs) {
+        this.stopSessionKeepAlive();
+        const interval = Math.max(30000, Number(intervalMs) || this.sessionKeepAliveIntervalMs);
+        this._keepAliveRunning = true;
+        if (!this._lastActivityAt) this._lastActivityAt = Date.now();
+        const scheduleNext = (delay) => {
+            if (!this._keepAliveRunning) return;
+            this._keepAliveTimer = setTimeout(async () => {
+                this._keepAliveTimer = null;
+                if (!this._keepAliveRunning || !this.token) return;
+                const elapsed = Date.now() - this._lastActivityAt;
+                if (elapsed < interval - 5000) {
+                    scheduleNext(Math.max(5000, interval - elapsed));
+                    return;
+                }
+                try {
+                    const res = await this.keepAliveSession(() => this._keepAliveRunning);
+                    if (res?.isAuthenticationFailed) {
+                        this.stopSessionKeepAlive();
+                        return;
+                    }
+                } catch (_) { }
+                scheduleNext(interval);
+            }, delay);
+        };
+        scheduleNext(interval);
+    }
+
+    stopSessionKeepAlive() {
+        this._keepAliveRunning = false;
+        if (this._keepAliveTimer !== null) {
+            clearTimeout(this._keepAliveTimer);
+            this._keepAliveTimer = null;
+        }
     }
 
     async validateSession() {

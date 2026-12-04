@@ -872,3 +872,120 @@ test('already-registered event loaded via selectEvent renders ticket immediately
     assert.ok(!ticket.innerHTML.includes('<img'));
     assert.ok(!ticket.innerHTML.includes('<script'));
 });
+
+test('scheduled event runs 3.5-minute keep-alive and 45s pre-open warm-up, refreshing expired token before opening time', async () => {
+    const startMs = new Date(2026, 10, 28, 8, 0, 0).getTime();
+    let keepAliveHits = 0;
+    let logins = 0;
+    const registerTokens = [];
+    const h = browser({
+        fetch: async (url, options) => {
+            if (url === '/api/user/login') {
+                logins++;
+                return new Response('{"success":true,"token":"fresh-before-open"}');
+            }
+            const payload = JSON.parse(Buffer.from(JSON.parse(options.body).p, 'base64').toString());
+            if (payload.endpoint === '/dkhp/getHocPhanHocMoi?idDot=0') {
+                keepAliveHits++;
+                // Simulate token expiring at the 2nd keep-alive (+7 minutes) before 08:10:00
+                if (keepAliveHits === 2 && payload.token === 'test-token') {
+                    return new Response('{}', { status: 401 });
+                }
+                return new Response(JSON.stringify({ success: true, body: [] }));
+            }
+            if (payload.endpoint === '/eventWeb/register?eventId=121') {
+                registerTokens.push({ token: payload.token, at: h.clock.now - startMs });
+                return new Response(JSON.stringify({ success: true, message: 'Đăng ký thành công' }));
+            }
+            return new Response(JSON.stringify({ success: true, body: null }));
+        }
+    });
+    h.context.client.saveCredentials('student-A', 'test-password');
+    h.value('event-id-input', 121);
+    h.value('event-date-id-input', 196);
+    h.value('event-timer-input', '08:10:00');
+
+    const running = h.context.startAutoEvent();
+    // +3.5 minutes: first keep-alive ping
+    await h.advance(210000);
+    assert.equal(keepAliveHits, 1);
+    assert.equal(logins, 0);
+    assert.equal(registerTokens.length, 0);
+
+    // +7 minutes: second keep-alive detects 401 and refreshes token BEFORE opening time
+    await h.advance(210000);
+    assert.equal(logins, 1);
+    assert.equal(h.context.client.token, 'fresh-before-open');
+    assert.equal(registerTokens.length, 0);
+
+    // +9m15s (45s before 08:10:00): final warm-up check runs with fresh token
+    await h.advance(135000);
+    assert.ok(h.logs.some(l => l.message.includes('Warm-up trước 45s')));
+    assert.equal(registerTokens.length, 0);
+
+    // Reach 08:10:00: fires registration immediately with the already-refreshed token
+    await h.advance(45000);
+    await running;
+    assert.equal(registerTokens.length, 1);
+    assert.equal(registerTokens[0].token, 'fresh-before-open');
+    assert.equal(registerTokens[0].at, 10 * 60 * 1000);
+    assert.equal(h.clock.timers.size, 0);
+});
+
+test('stopping a long scheduled event cancels both countdown and 3.5-minute keep-alive timers', async () => {
+    const h = browser();
+    h.value('event-id-input', 121);
+    h.value('event-timer-input', '08:30:00');
+    const running = h.context.startAutoEvent();
+    assert.equal(h.clock.timers.size, 2);
+    h.context.stopAutoEvent();
+    assert.equal(h.clock.timers.size, 0);
+    await h.advance(35 * 60 * 1000);
+    await running;
+    assert.equal(h.requests.length, 0);
+});
+
+test('global session keep-alive pings after 3.5 minutes idle and stops cleanly on stopSessionKeepAlive', async () => {
+    const h = browser({ reply: () => ({ success: true, body: [] }) });
+    h.context.client.startSessionKeepAlive(210000);
+    await h.advance(209999);
+    assert.equal(h.requests.length, 0);
+    await h.advance(1);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].endpoint, '/dkhp/getHocPhanHocMoi?idDot=0');
+    h.context.client.stopSessionKeepAlive();
+    assert.equal(h.clock.timers.size, 0);
+    await h.advance(10 * 60 * 1000);
+    assert.equal(h.requests.length, 1);
+});
+
+test('loginWithToken strips Bearer prefix and quotes, clears saved password credentials, and validates profile', async () => {
+    const authHeaders = [];
+    const h = browser({
+        fetch: async (url, options) => {
+            assert.equal(url, '/api/user/getSummaryProfile');
+            authHeaders.push(options.headers.Authorization);
+            if (options.headers.Authorization === 'Bearer valid-jwt-token') {
+                return new Response(JSON.stringify({ success: true, body: { maSinhVien: 'SV001', hoTen: 'Nguyen Van A' } }));
+            }
+            return new Response(JSON.stringify({ success: false, message: 'Token hết hạn' }), { status: 401 });
+        }
+    });
+    h.context.client.saveCredentials('old-user', 'old-pass');
+
+    const emptyRes = await h.context.client.loginWithToken('   ');
+    assert.equal(emptyRes.success, false);
+    assert.equal(authHeaders.length, 0);
+
+    const okRes = await h.context.client.loginWithToken('  "Bearer valid-jwt-token"  ');
+    assert.equal(okRes.success, true);
+    assert.equal(authHeaders[0], 'Bearer valid-jwt-token');
+    assert.equal(h.local.getItem('dkhp_token'), 'valid-jwt-token');
+    assert.equal(h.local.getItem('dkhp_credentials'), null);
+    assert.equal(h.context.client.studentInfo.maSinhVien, 'SV001');
+
+    const badRes = await h.context.client.loginWithToken('Bearer expired-jwt');
+    assert.equal(badRes.success, false);
+    assert.equal(h.context.client.token, null);
+    assert.equal(h.local.getItem('dkhp_token'), null);
+});

@@ -1060,7 +1060,7 @@ function startAutoEvent() {
     saveEventFormState();
     const run = {
         data: Object.freeze({ ...data, payload: Object.freeze({ ...data.payload }) }),
-        ...settings, attempts: 0, requests: 0, timeout: null, cancelWait: null
+        ...settings, attempts: 0, requests: 0, timeout: null, keepAliveTimeout: null, cancelWait: null
     };
     eventAutoRun = run;
     const configEl = document.getElementById('event-run-config');
@@ -1100,9 +1100,61 @@ function waitForEventRun(run, milliseconds) {
     });
 }
 
+const EVENT_KEEPALIVE_INTERVAL_MS = 210000; // 3.5 phút neo giữ phiên
+const EVENT_WARMUP_BEFORE_MS = 45000; // 45 giây kiểm tra chốt trước giờ mở cổng
+
+function clearEventScheduleKeepAlive(run) {
+    if (run && run.keepAliveTimeout !== null) {
+        clearTimeout(run.keepAliveTimeout);
+        run.keepAliveTimeout = null;
+    }
+}
+
+function startEventScheduleKeepAlive(run) {
+    clearEventScheduleKeepAlive(run);
+    if (!run || run.targetTime === null) return;
+    const scheduleNext = () => {
+        if (!isCurrentEventRun(run)) return;
+        const remaining = run.targetTime - Date.now();
+        if (remaining <= EVENT_WARMUP_BEFORE_MS) return;
+        const untilWarmup = remaining - EVENT_WARMUP_BEFORE_MS;
+        const isWarmup = untilWarmup <= EVENT_KEEPALIVE_INTERVAL_MS;
+        const waitMs = isWarmup ? untilWarmup : EVENT_KEEPALIVE_INTERVAL_MS;
+        run.keepAliveTimeout = setTimeout(async () => {
+            run.keepAliveTimeout = null;
+            if (!isCurrentEventRun(run) || Date.now() >= run.targetTime) return;
+            const label = isWarmup ? 'Warm-up trước 45s' : 'Neo phiên 3.5p';
+            addEventLog(`🛡️ [${label}] Đang kiểm tra & giữ phiên đăng nhập...`, 'info');
+            try {
+                const res = await api.keepAliveSession(() => isCurrentEventRun(run) && Date.now() < run.targetTime);
+                if (!isCurrentEventRun(run) || res?.isCancelled) return;
+                if (res?.success) {
+                    addEventLog(
+                        res.refreshed
+                            ? `🔄 [${label}] Phiên cũ hết hạn — đã tự động đăng nhập lại & làm mới token thành công!`
+                            : `✅ [${label}] Phiên đăng nhập & token đang sẵn sàng.`,
+                        'success'
+                    );
+                } else if (res?.isAuthenticationFailed || (res?.isUnauthorized && !api.getCredentials())) {
+                    addEventLog(`⚠️ [${label}] Phiên hết hạn nhưng chưa tự đăng nhập lại được (hãy bật Ghi nhớ hoặc đăng nhập lại).`, 'warning');
+                } else {
+                    addEventLog(`⚠️ [${label}] Portal phản hồi chậm (${res?.message || 'tạm thời lỗi'}), sẽ tự thử lại ở chu kỳ tiếp theo.`, 'warning');
+                }
+            } catch (_) {
+                if (isCurrentEventRun(run)) {
+                    addEventLog(`⚠️ [${label}] Không thể kiểm tra phiên lúc này, sẽ thử lại sau.`, 'warning');
+                }
+            }
+            if (!isWarmup) scheduleNext();
+        }, waitMs);
+    };
+    scheduleNext();
+}
+
 function finishEventRun(run, status) {
     if (!isCurrentEventRun(run)) return;
     eventAutoRun = null;
+    clearEventScheduleKeepAlive(run);
     if (run.cancelWait) run.cancelWait();
     updateEventButtons();
     setEventStatus(status);
@@ -1120,9 +1172,14 @@ async function runLocalEventLoop(run) {
     const eventName = getSelectedEventDisplayName(run.data.eventId);
     if (run.targetTime !== null && run.targetTime > Date.now()) {
         const time = new Date(run.targetTime).toLocaleString('vi-VN');
-        addEventLog(`⏳ Hẹn giờ trong tab đến ${time}. Giữ tab và trình duyệt hoạt động.`);
+        const waitMs = run.targetTime - Date.now();
+        const keepAliveNote = waitMs > EVENT_WARMUP_BEFORE_MS ? ' Tự neo giữ phiên mỗi 3.5 phút & kiểm tra trước giờ G 45s.' : '';
+        addEventLog(`⏳ Hẹn giờ trong tab đến ${time}. Giữ tab và trình duyệt hoạt động.${keepAliveNote}`);
         setEventStatus(`Đang chờ ${time} — ${formatEventAttemptLabel(0, run.retries)}`);
-        if (!await waitForEventRun(run, run.targetTime - Date.now())) return;
+        startEventScheduleKeepAlive(run);
+        const ready = await waitForEventRun(run, waitMs);
+        clearEventScheduleKeepAlive(run);
+        if (!ready) return;
     }
     if (!isCurrentEventRun(run)) return;
     addEventLog(`🚀 Bắt đầu săn vé: ${eventName} (${unlimited ? 'săn đến khi thành công' : `tối đa ${run.retries} lượt`})`);

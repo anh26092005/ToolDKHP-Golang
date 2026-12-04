@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Tool ĐKHP - Đăng ký học phần tự động cho sinh viên ĐH GTVT TP.HCM">
     <title>Tool ĐKHP UTH - Đăng ký học phần tự động</title>
-    <link rel="stylesheet" href="/css/style.css?v=7.11">
+    <link rel="stylesheet" href="/css/style.css?v=7.14">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -34,6 +34,13 @@
                         </div>
                     </div>
                     <form id="login-form" class="login-form">
+                        <div class="login-mode-tabs" role="tablist" aria-label="Phương thức đăng nhập">
+                            <button type="button" id="tab-portal" class="login-mode-tab active" role="tab"
+                                onclick="switchLoginTab('portal')">Tài khoản Portal</button>
+                            <button type="button" id="tab-token" class="login-mode-tab" role="tab"
+                                onclick="switchLoginTab('token')">Đăng nhập bằng Token</button>
+                        </div>
+
                         <!-- Portal login -->
                         <div id="login-portal-fields">
                             <div class="form-group">
@@ -58,7 +65,21 @@
                             </div>
                         </div>
 
-                        <div class="form-group remember-group">
+                        <!-- Token login -->
+                        <div id="login-token-fields" style="display: none;">
+                            <div class="form-group">
+                                <label for="token-input">Bearer Token</label>
+                                <textarea id="token-input" name="token" rows="3"
+                                    placeholder="Dán chuỗi Token (có hoặc không có tiền tố Bearer đều được)..."
+                                    spellcheck="false" autocomplete="off"></textarea>
+                                <p class="token-help-text">
+                                    Đăng nhập trực tiếp trên <strong>portal.ut.edu.vn</strong>, sau đó mở F12 →
+                                    Application / Network để sao chép Bearer Token của chính phiên bạn đang dùng.
+                                </p>
+                            </div>
+                        </div>
+
+                        <div id="login-remember-group" class="form-group remember-group">
                             <label class="checkbox-label">
                                 <input type="checkbox" id="remember-login" checked>
                                 <span>Ghi nhớ & Tự động đăng nhập lại khi mất phiên</span>
@@ -1564,9 +1585,9 @@
                 </div>
 
                 <div id="toast-container" class="toast-container"></div>
-                <script src="/js/api.js?v=7.9"></script>
-                <script src="/js/app.js?v=7.12"></script>
-                <script src="/js/events.js?v=7.12"></script>
+                <script src="/js/api.js?v=7.14"></script>
+                <script src="/js/app.js?v=7.14"></script>
+                <script src="/js/events.js?v=7.14"></script>
 </body>
 
 </html>

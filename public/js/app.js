@@ -169,23 +169,38 @@ function switchLoginTab(tab) {
     currentLoginTab = tab;
     const portalFields = document.getElementById('login-portal-fields');
     const tokenFields = document.getElementById('login-token-fields');
+    const rememberGroup = document.getElementById('login-remember-group');
     const tabPortal = document.getElementById('tab-portal');
     const tabToken = document.getElementById('tab-token');
 
     if (tab === 'portal') {
-        portalFields.style.display = '';
-        tokenFields.style.display = 'none';
-        tabPortal.style.color = 'var(--primary)';
-        tabPortal.style.borderBottom = '2px solid var(--primary)';
-        tabToken.style.color = 'var(--text-secondary)';
-        tabToken.style.borderBottom = '2px solid transparent';
+        if (portalFields) portalFields.style.display = '';
+        if (tokenFields) tokenFields.style.display = 'none';
+        if (rememberGroup) rememberGroup.style.display = '';
+        if (tabPortal) {
+            tabPortal.classList.add('active');
+            tabPortal.style.color = 'var(--primary)';
+            tabPortal.style.borderBottom = '2px solid var(--primary)';
+        }
+        if (tabToken) {
+            tabToken.classList.remove('active');
+            tabToken.style.color = 'var(--text-secondary)';
+            tabToken.style.borderBottom = '2px solid transparent';
+        }
     } else {
-        portalFields.style.display = 'none';
-        tokenFields.style.display = '';
-        tabToken.style.color = 'var(--primary)';
-        tabToken.style.borderBottom = '2px solid var(--primary)';
-        tabPortal.style.color = 'var(--text-secondary)';
-        tabPortal.style.borderBottom = '2px solid transparent';
+        if (portalFields) portalFields.style.display = 'none';
+        if (tokenFields) tokenFields.style.display = '';
+        if (rememberGroup) rememberGroup.style.display = 'none';
+        if (tabToken) {
+            tabToken.classList.add('active');
+            tabToken.style.color = 'var(--primary)';
+            tabToken.style.borderBottom = '2px solid var(--primary)';
+        }
+        if (tabPortal) {
+            tabPortal.classList.remove('active');
+            tabPortal.style.color = 'var(--text-secondary)';
+            tabPortal.style.borderBottom = '2px solid transparent';
+        }
     }
 
     // Clear errors
@@ -407,6 +422,8 @@ function showDashboard(studentInfo) {
     // Prefetch registered schedules & active Portal events for top banner
     try { updateRegisteredSchedules(); } catch (e) { }
     try { if (typeof loadEventNotes === 'function') loadEventNotes(); } catch (e) { }
+    // Tự động neo giữ phiên định kỳ mỗi 3.5 phút khi đang mở Dashboard
+    try { if (typeof api.startSessionKeepAlive === 'function') api.startSessionKeepAlive(); } catch (e) { }
 
 }
 
@@ -441,6 +458,55 @@ function isCourseAlreadyRegisteredMessage(message) {
 // Cloudflare registration runs in the open browser tab.
 let autoRegisterRunning = false;
 let autoRegisterTimeout = null;
+let autoRegisterKeepAliveTimeout = null;
+const REGISTER_KEEPALIVE_INTERVAL_MS = 210000; // 3.5 phút
+const REGISTER_WARMUP_BEFORE_MS = 45000; // 45 giây trước giờ mở cổng
+
+function clearAutoRegisterKeepAlive() {
+    if (autoRegisterKeepAliveTimeout) {
+        clearTimeout(autoRegisterKeepAliveTimeout);
+        autoRegisterKeepAliveTimeout = null;
+    }
+}
+
+function startAutoRegisterScheduleKeepAlive(targetMs) {
+    clearAutoRegisterKeepAlive();
+    const scheduleNext = () => {
+        if (!autoRegisterRunning) return;
+        const remaining = targetMs - Date.now();
+        if (remaining <= REGISTER_WARMUP_BEFORE_MS) return;
+        const untilWarmup = remaining - REGISTER_WARMUP_BEFORE_MS;
+        const isWarmup = untilWarmup <= REGISTER_KEEPALIVE_INTERVAL_MS;
+        const waitMs = isWarmup ? untilWarmup : REGISTER_KEEPALIVE_INTERVAL_MS;
+        autoRegisterKeepAliveTimeout = setTimeout(async () => {
+            autoRegisterKeepAliveTimeout = null;
+            if (!autoRegisterRunning || Date.now() >= targetMs) return;
+            const label = isWarmup ? 'Warm-up trước 45s' : 'Neo phiên 3.5p';
+            addLog('register-log', `🛡️ [${label}] Đang kiểm tra & giữ phiên đăng nhập...`, 'info');
+            try {
+                const res = await api.keepAliveSession(() => autoRegisterRunning && Date.now() < targetMs);
+                if (!autoRegisterRunning || res?.isCancelled) return;
+                if (res?.success) {
+                    addLog(
+                        'register-log',
+                        res.refreshed
+                            ? `🔄 [${label}] Phiên cũ hết hạn — đã tự động đăng nhập lại & làm mới token thành công!`
+                            : `✅ [${label}] Phiên đăng nhập & token đang sẵn sàng.`,
+                        'success'
+                    );
+                } else {
+                    addLog('register-log', `⚠️ [${label}] Chưa xác nhận được phiên (${res?.message || 'Portal chậm'}), sẽ thử lại sau.`, 'warning');
+                }
+            } catch (_) {
+                if (autoRegisterRunning) {
+                    addLog('register-log', `⚠️ [${label}] Không thể kiểm tra phiên lúc này, sẽ thử lại sau.`, 'warning');
+                }
+            }
+            if (!isWarmup) scheduleNext();
+        }, waitMs);
+    };
+    scheduleNext();
+}
 
 async function startAutoRegister() {
     saveRegisterFormState();
@@ -483,10 +549,14 @@ async function startAutoRegister() {
 
     const runLocalDirect = () => {
         if (targetTimeStr) {
-            addLog('register-log', `⏳ Đang đợi trên trình duyệt đến ${new Date(targetTimeStr).toLocaleTimeString('vi-VN')}... (Vui lòng không tắt tab này)`, 'info');
+            const targetMs = new Date(targetTimeStr).getTime();
+            const timeToWait = targetMs - Date.now();
+            const keepAliveNote = timeToWait > REGISTER_WARMUP_BEFORE_MS ? ' Tự neo giữ phiên mỗi 3.5 phút & kiểm tra trước giờ G 45s.' : '';
+            addLog('register-log', `⏳ Đang đợi trên trình duyệt đến ${new Date(targetTimeStr).toLocaleTimeString('vi-VN')}... (Vui lòng không tắt tab này).${keepAliveNote}`, 'info');
             updateStatus('Đang đợi đến giờ...');
-            const timeToWait = new Date(targetTimeStr).getTime() - new Date().getTime();
+            startAutoRegisterScheduleKeepAlive(targetMs);
             autoRegisterTimeout = setTimeout(() => {
+                clearAutoRegisterKeepAlive();
                 if (autoRegisterRunning) {
                     runLocalRegisterLoop(classIds, type, loop, delay, delayMax);
                 }
@@ -633,6 +703,7 @@ async function runLocalRegisterLoop(initialClassIds, type, loop, delay, delayMax
 
 function stopAutoRegisterLocally(statusText) {
     autoRegisterRunning = false;
+    clearAutoRegisterKeepAlive();
     if (autoRegisterTimeout) {
         clearTimeout(autoRegisterTimeout);
         autoRegisterTimeout = null;
@@ -1640,9 +1711,14 @@ function updateStep2CountdownTick() {
     if (diff <= 30000 && !_step2WarmupDone) {
         _step2WarmupDone = true;
         addStep2ModalLog('⚡ [Warm-up] Chuẩn bị trước 30s: Đang kiểm tra làm mới phiên đăng nhập để sẵn sàng...', 'info');
-        api.validateSession().then(res => {
+        api.keepAliveSession().then(res => {
             if (res && res.success) {
-                addStep2ModalLog('✅ [Warm-up] Phiên kết nối và Token đã sẵn sàng 100%!', 'success');
+                addStep2ModalLog(
+                    res.refreshed
+                        ? '🔄 [Warm-up] Phiên cũ hết hạn — đã tự động đăng nhập lại & làm mới Token 100%!'
+                        : '✅ [Warm-up] Phiên kết nối và Token đã sẵn sàng 100%!',
+                    'success'
+                );
             }
         }).catch(() => {});
     }
