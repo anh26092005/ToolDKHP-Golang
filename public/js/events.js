@@ -1,7 +1,7 @@
 /** Event registration on Cloudflare/Go: auto-discovered from Portal notifications + cancellable browser loop. */
 const EVENT_FORM_DEFAULTS = Object.freeze({
     eventId: '', dateId: '', objectId: '',
-    retries: '0', delayMin: '360', delayMax: '560', timer: ''
+    retries: '0', delayMin: '360', delayMax: '800', timer: ''
 });
 const EVENT_FORM_FIELDS = {
     eventId: 'event-id-input',
@@ -51,7 +51,7 @@ function readEventForm() {
     return state;
 }
 
-const EVENT_DRAFT_VERSION = 2;
+const EVENT_DRAFT_VERSION = 3;
 
 function saveEventFormState() {
     try {
@@ -75,10 +75,11 @@ function restoreEventFormState() {
         saved = key && JSON.parse(sessionStorage.getItem(key) || 'null');
         if (saved && typeof saved === 'object') {
             state = { ...state, ...saved };
-            // Migrate old pre-v2 drafts that still carry the previous 10 / 100 / 150 defaults
+            // Migrate old pre-v3 drafts that still carry previous defaults (10 / 100-150 / 360-560)
             if (saved.v !== EVENT_DRAFT_VERSION) {
                 if (state.retries === '10') state.retries = EVENT_FORM_DEFAULTS.retries;
-                if (state.delayMin === '100' && state.delayMax === '150') {
+                if ((state.delayMin === '100' && state.delayMax === '150') ||
+                    (state.delayMin === '360' && state.delayMax === '560')) {
                     state.delayMin = EVENT_FORM_DEFAULTS.delayMin;
                     state.delayMax = EVENT_FORM_DEFAULTS.delayMax;
                 }

@@ -46,12 +46,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 function saveRegisterFormState() {
     try {
         const state = {
-            v: 2,
+            v: 3,
             classIds: document.getElementById('class-ids')?.value || '',
             type: document.getElementById('register-type')?.value || 'main',
             loop: document.getElementById('register-loop')?.value ?? '0',
             delay: document.getElementById('register-delay')?.value || '360',
-            delayMax: document.getElementById('register-delay-max')?.value || '560',
+            delayMax: document.getElementById('register-delay-max')?.value || '800',
             timer: document.getElementById('register-timer-input')?.value || '',
             mode: document.getElementById('register-mode')?.value || 'browser'
         };
@@ -72,7 +72,7 @@ function restoreRegisterFormState() {
             if (state.type && document.getElementById('register-type')) {
                 document.getElementById('register-type').value = state.type;
             }
-            const isOldVersion = state.v !== 2;
+            const isOldVersion = (state.v || 0) < 3;
             if (state.loop !== undefined && document.getElementById('register-loop')) {
                 document.getElementById('register-loop').value = (isOldVersion && state.loop === '10') ? '0' : state.loop;
             }
@@ -81,7 +81,7 @@ function restoreRegisterFormState() {
                 document.getElementById('register-delay').value = val;
             }
             if (document.getElementById('register-delay-max')) {
-                const valMax = (isOldVersion && (state.delayMax === '100' || state.delayMax === '150' || state.delayMax === '700')) || state.delayMax === '1000' || state.delayMax === '10' || !state.delayMax ? '560' : state.delayMax;
+                const valMax = (isOldVersion && (state.delayMax === '100' || state.delayMax === '150' || state.delayMax === '560' || state.delayMax === '700')) || state.delayMax === '1000' || state.delayMax === '10' || !state.delayMax ? '800' : state.delayMax;
                 document.getElementById('register-delay-max').value = valMax;
             }
             if (state.timer !== undefined && document.getElementById('register-timer-input')) {
@@ -91,8 +91,8 @@ function restoreRegisterFormState() {
                 document.getElementById('register-mode').value = 'browser';
             }
         } else {
-            if (document.getElementById('register-delay')) document.getElementById('register-delay').value = '50';
-            if (document.getElementById('register-delay-max')) document.getElementById('register-delay-max').value = '100';
+            if (document.getElementById('register-delay')) document.getElementById('register-delay').value = '360';
+            if (document.getElementById('register-delay-max')) document.getElementById('register-delay-max').value = '800';
         }
     } catch (e) {
         console.warn('Không thể phục hồi trạng thái form ĐKHP:', e);
@@ -449,7 +449,7 @@ async function startAutoRegister() {
     const type = document.getElementById('register-type').value;
     const loop = parseInt(document.getElementById('register-loop').value, 10) || 0;
     const delay = parseInt(document.getElementById('register-delay').value, 10) || 360;
-    const delayMax = parseInt(document.getElementById('register-delay-max')?.value, 10) || 560;
+    const delayMax = parseInt(document.getElementById('register-delay-max')?.value, 10) || 800;
     const timerInput = document.getElementById('register-timer-input').value;
 
     let targetTimeStr = null;

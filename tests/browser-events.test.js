@@ -329,7 +329,7 @@ test('invalid IDs cannot reach either registration path', async () => {
     assert.equal(h.clock.timers.size, 0);
 });
 
-test('360 and 560 ms are actual post-response delays, without overlapping slow requests', async () => {
+test('360 and 800 ms are actual post-response delays, without overlapping slow requests', async () => {
     const first = deferred();
     let randomCalls = 0;
     const h = browser({ random: () => randomCalls++ === 0 ? 0 : 0.999999,
@@ -349,8 +349,8 @@ test('360 and 560 ms are actual post-response delays, without overlapping slow r
     await h.advance(1);
     assert.equal(h.requests.length, 2);
     assert.equal(h.requests[1].at, h.clock.now);
-    assert.equal(h.clock.history.at(-1).ms, 560);
-    await h.advance(559);
+    assert.equal(h.clock.history.at(-1).ms, 800);
+    await h.advance(799);
     assert.equal(h.requests.length, 2);
     await h.advance(1);
     await running;
@@ -516,13 +516,13 @@ test('event auth refresh retries the same payload; Stop during refresh prevents 
     }
 });
 
-test('drafts restore valid delays per account/tab; invalid or missing ranges use 360/560', () => {
+test('drafts restore valid delays per account/tab; invalid or missing ranges use 360/800', () => {
     const h = browser();
     h.context.restoreEventFormState();
     assert.equal(h.nodes.get('event-id-input').value, '');
     assert.equal(h.nodes.get('event-retry-input').value, '0');
     assert.equal(h.nodes.get('event-delay-min-input').value, '360');
-    assert.equal(h.nodes.get('event-delay-max-input').value, '560');
+    assert.equal(h.nodes.get('event-delay-max-input').value, '800');
     h.value('event-id-input', 121);
     h.value('event-date-id-input', 196);
     h.value('event-delay-min-input', 1000);
@@ -536,11 +536,11 @@ test('drafts restore valid delays per account/tab; invalid or missing ranges use
     reloaded.context.client.studentInfo = { maSinhVien: 'student-B' };
     reloaded.context.restoreEventFormState();
     assert.equal(reloaded.nodes.get('event-id-input').value, '');
-    for (const range of [{}, { delayMin: '20' }, { delayMax: '999' }, { delayMin: '0', delayMax: '560' }, { delayMin: '561', delayMax: '560' }]) {
+    for (const range of [{}, { delayMin: '20' }, { delayMax: '999' }, { delayMin: '0', delayMax: '800' }, { delayMin: '801', delayMax: '800' }, { v: 2, delayMin: '360', delayMax: '560' }]) {
         h.session.setItem('dkhp_event_form_state:student-A', JSON.stringify({ eventId: '121', ...range }));
         h.context.restoreEventFormState();
         assert.equal(h.nodes.get('event-delay-min-input').value, '360');
-        assert.equal(h.nodes.get('event-delay-max-input').value, '560');
+        assert.equal(h.nodes.get('event-delay-max-input').value, '800');
     }
     h.session.setItem('dkhp_event_form_state:student-A', '{broken');
     h.context.restoreEventFormState();

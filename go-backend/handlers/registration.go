@@ -113,10 +113,10 @@ func PostAutoStart(c *gin.Context) {
 		reqBody.Loop = 1
 	}
 	if reqBody.Delay <= 0 {
-		reqBody.Delay = 50
+		reqBody.Delay = 360
 	}
 	if reqBody.DelayMax <= 0 {
-		reqBody.DelayMax = 100
+		reqBody.DelayMax = 800
 	}
 	if reqBody.Type == "" {
 		reqBody.Type = "main"

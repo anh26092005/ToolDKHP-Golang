@@ -45,10 +45,10 @@ func PostAutoEventStart(c *gin.Context) {
 		reqBody.Retries = 10
 	}
 	if reqBody.DelayMin <= 0 {
-		reqBody.DelayMin = 250
+		reqBody.DelayMin = 360
 	}
 	if reqBody.DelayMax <= 0 {
-		reqBody.DelayMax = 650
+		reqBody.DelayMax = 800
 	}
 
 	session := &models.AutoEventSession{
